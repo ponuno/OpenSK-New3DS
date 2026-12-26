@@ -1,166 +1,217 @@
-<div align="center">
+# OpenSK: Skyrim
 
-# OpenSK-Vita
+[Русский](release/ctr/README.ru.md) · **English**
 
-**A game engine, written from scratch for the PlayStation Vita, that plays The Elder Scrolls V: Skyrim using the data
-from your own copy of the game.**
+**Play The Elder Scrolls V: Skyrim on a New Nintendo 3DS.** The top screen shows the world; the touchscreen handles your map, inventory, magic, quests, and settings.
 
-![Platform](https://img.shields.io/badge/platform-PS%20Vita-003791)
-![Renderer](https://img.shields.io/badge/renderer-SceGxm-5fe3c0)
-![Resolution](https://img.shields.io/badge/resolution-960%C3%97544-informational)
-![Target](https://img.shields.io/badge/target-60%20fps-success)
-![Release](https://img.shields.io/badge/release-1.1.3-brightgreen)
+[Installation](#installation) · [Controls](#controls) · [Updating](#updating) · [Troubleshooting](#troubleshooting) · [Support](#support)
 
-[Where it stands](#where-it-stands) · [What you need](#what-you-need) · [Build](#build) ·
-[Convert the game](#convert-the-game) · [Run](#run) · [Layout](#where-things-are) ·
-[Discord](https://discord.gg/ezXdKug9Uj) · [Sponsor](https://github.com/sponsors/j-w-i)
+OpenSK is an independent, open-source engine for The Elder Scrolls V: Skyrim (2011). This port is based on OpenSK-Vita **v1.1.3** and uses game data from your own copy of the game.
 
-</div>
-
----
-
-- **No game files here.** You need a legal copy of Skyrim (the 2011 version). Converters on your computer read it, never
-  change it, and write the files the Vita loads.
-- **Vita first.** It draws with the Vita's own graphics library (SceGxm) at the full 960×544. There is no OpenGL layer and
-  no emulation.
-- **Skyrim's own rules.** Places, people, quests, scripts, weather, lighting and menus come from the game's data. The real
-  game is the reference for how things should look.
-
-> [!NOTE]
-> This is an independent project. It isn't affiliated with or endorsed by Bethesda or Sony.
-
-## Where it stands
-
-Version 1.1 plays the main quest and the side quests to their ends.
-
-| Part | Progress | Notes |
-|---|---|---|
-| **World** | Done | All of Skyrim, the cities and the interiors are converted and load as you walk |
-| **Main quest** | Done | Our test player finishes it on a computer without help from the test, again and again |
-| **Side quests** | Done | Our test player has finished all 360 on a computer ([list](docs/parity/SIDE_QUESTS.md)). They haven't all been played on a real Vita |
-| **Speed** | Partial | Goal: a steady 60 fps. The 10 test routes average 59.6 to 60 fps on a real Vita; very busy moments can still drop below that |
-| **Menus** | Done | Skyrim's own menu files, with accents and Cyrillic letters |
-| **Fighting** | Done | Blades, bows, staffs, spells, shouts and finishing moves work with the original's numbers |
-| **Picture** | Partial | Bloom, depth of field and motion blur are missing |
-
-Every speed measurement, with its raw data, is in [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md). Only results marked
-**HARDWARE** come from a real Vita.
+> [!IMPORTANT]
+> **Game files are not included.** You need your own legally obtained copy of Skyrim for Windows. A PC converter prepares the data for your SD card. Once setup is complete, you can play without a PC.
 
 ## What you need
 
-- A Mac (what it's developed on) with CMake 3.20 or newer, Ninja, Python 3 and a C/C++ compiler
-- [VitaSDK](https://vitasdk.org) in `~/vitasdk`, or set `VITASDK`
-- Sony's `psp2cgc` shader compiler and Wine to run it; `scripts/psp2cgc.sh` shows where they are looked for. Neither
-  is included
-- Skyrim (2011). The converters look in Steam's usual Mac folder; most take `--data` for another one
-- A Vita that can run homebrew, or the Vita3K emulator
+| | Requirements |
+| --- | --- |
+| **Console** | New Nintendo 3DS, New Nintendo 3DS XL, or New Nintendo 2DS XL. Original 3DS and 2DS models are not supported: the game needs the 178 MB memory mode and the faster processor. |
+| **Homebrew** | Luma3DS custom firmware and a CIA installer such as FBI. |
+| **Storage** | A FAT32 SD card and several gigabytes of free space on both the PC and the card. Check the finished output folder for the exact size. |
+| **Game data** | The Elder Scrolls V: Skyrim (2011) for Windows with `Skyrim.esm` and `Update.esm`. Special Edition is not supported. |
+| **Converter** | Windows 10/11 x64 and `OpenSK-3DS-Windows-x64.zip` from the same release. |
+| **Audio** | FFmpeg is bundled in the converter ZIP. Voice dialogue requires an installed voice archive and a selected voice language. |
 
-## Build
+## Installation
 
-```sh
-# computer: converters, tests and a windowless build of the game
-cmake --preset host
-cmake --build --preset host
-ctest --preset host
+### 1. Download the CIA and converter
 
-# Vita: build/vita/engine/app/OpenSKVita.vpk
-cmake --preset vita
-cmake --build --preset vita
-```
+Extract the release archive. It contains two main files:
+
+| File | Purpose |
+| --- | --- |
+| `OpenSK-Skyrim-New3DS.cia` | The game for New 3DS. Copy it to the SD card and install it with FBI. |
+| `OpenSK-3DS-Windows-x64.zip` | The Windows converter. Extract the whole folder and run `OpenSK.exe`. |
+
+Use a CIA and converter from the same release. Older or mismatched data packs may fail to load.
+
+### 2. Convert your Skyrim data on Windows
+
+Use simple paths with Latin characters for the game, converter, and output folder. For example:
+
+| Field | Example |
+| --- | --- |
+| Converter | `C:\OpenSK\OpenSK.exe` |
+| Skyrim Data folder | `D:\Skyrim\Data` |
+| Output folder | `D:\OpenSK_out` |
+
+1. Run **`OpenSK.exe`**. All required tools are included in the converter folder.
+2. Select the **`Data` folder** of your Skyrim (2011) installation, or the installation root. The original archives are never modified.
+3. Choose a **quality profile**: `Performance`, `Balanced`, or `Quality`.
+4. Choose the text language. Optionally enable voice dialogue and select a voice language.
+5. Select a separate **output folder** and start the conversion. Conversion can take a while; keep the window open and check that enough disk space is free.
+6. Wait for completion. The output folder will contain **`OpenSK58`** and **`OpenSK58.sha256`**.
 
 > [!TIP]
-> `scripts/ci.sh` does all of it, and checks that nothing pulls in OpenGL.
+> The text language is selected in the converter. Menu and HUD language can be changed in the game settings. If your Skyrim copy does not contain the selected language, the converter reports it in `conversion.log`.
 
-## Convert the game
+> [!WARNING]
+> Do not mix files from different converter runs or versions. Always copy the complete `OpenSK58` folder together with `OpenSK58.sha256`. Do not copy the Skyrim `Data` folder into it.
 
-The converter takes the language your Skyrim is in: English, German, French, Italian, Spanish, Polish, Czech, Russian or Chinese
-(tested with English, and with invented German and Chinese texts). If several are installed, it uses English first; `scripts/convert_all.py --lang Polish`
-selects another. Chinese letters come from the fonts of your Skyrim; when those have none, from a font of your computer (`OSK_FONT=/path/to/font.ttf`
-selects one). A Chinese translation installed over the English files is recognised as well. Changing languages rebuilds previously completed stages.
-`Skyrim - VoicesExtra.bsa` is optional when it is absent from your installation.
+### 3. Copy the output to the SD card
 
-**Just want to play?** Download a release and follow [docs/INSTALL.md](docs/INSTALL.md): the installer converts your
-copy of Skyrim and copies everything to the Vita over USB.
+Create `3ds/OpenSK58/` at the root of the SD card and copy the **contents** of the converted `OpenSK58` folder into it. An extra nested folder will prevent the game from finding the data.
 
-From a checkout, the same installer runs from source (it builds the converters first):
-
-```sh
-python3 scripts/opensk_install.py            # menus: convert, copy to the Vita, check the card
-python3 scripts/convert_all.py --data "<Skyrim>/Data" # everything, into ~/OpenSK-Vita-install (--help lists the options)
+```text
+SD card/
+└── 3ds/
+    └── OpenSK58/
+        ├── OpenSK58.sha256
+        ├── language93.txt
+        ├── worlds.osk
+        ├── world_tamriel.osk
+        ├── maps58.idx
+        ├── maps58.bin
+        ├── sounds.osk
+        ├── music.osk
+        ├── ...
+        └── saves/               (created by the game)
 ```
 
-`convert_all.py` (macOS, Windows, Linux; `convert_all.sh` still works and calls it) makes every file the game loads,
-in stages it can resume; `--list` shows them and `--redo NAME` makes one again. `scripts/make_release.sh` builds the
-VPK and the macOS and Windows release zips; the Windows converters are cross-compiled with MinGW-w64
-(`brew install mingw-w64`, toolchain file `cmake/mingw-w64-x86_64.cmake`), or built on Windows in MSYS2 UCRT64 with
-`cmake --preset host` (`.github/workflows/windows.yml` does that on every push).
+Install `OpenSK-Skyrim-New3DS.cia` from the SD card with FBI. The CIA is only needed for installation and may be removed afterwards. Before replacing data during an update, back up `3ds/OpenSK58`, especially `saves/`.
 
-The older `scripts/build_data.sh` (Riverwood and Whiterun, into `~/OpenSK-Vita-data`) and `scripts/build_data_full.sh`
-(the whole world, into `~/OpenSK-Vita-data-full`) still work for development.
+### 4. Launch and play
 
-## Run
+1. Launch **OpenSK: Skyrim** from the HOME Menu.
+2. Wait for the title screen and choose **New Game** or **Continue**.
+3. For a first run, complete the introduction and save through the journal (`ZL`) or with a quicksave (`L + START`).
 
-Install the VPK and copy the converted `.osk`, `.oswf` and `.oswz` files to `ux0:data/opensk/` (the installer does
-both). To keep them somewhere else, put that path in `ux0:data/opensk/data_root.txt`.
+## Controls
 
-- **In the emulator:** `scripts/vita3k_run.sh --vpk build/vita/engine/app/OpenSKVita.vpk`
-- **On a real Vita:** unattended speed tests over Wi-Fi are in [docs/VITA_AUTOMATION.md](docs/VITA_AUTOMATION.md)
+The **top screen** shows the game world. The **lower touchscreen** is used for the map, inventory, magic, journal, dialogue, and settings.
+
+| Input | Action |
+| --- | --- |
+| Circle Pad | Move |
+| C-Stick | Camera and look |
+| **A** | Interact and confirm |
+| **B** | Sprint and back in menus |
+| **X** | Jump |
+| **Y** | Draw or put away weapon |
+| **L / R** | Left / right hand |
+| **ZL** | Journal: quests, save, load, settings |
+| **ZR** | Shout |
+| D-pad up / down | Favorites / sneak |
+| D-pad left / right | Camera view and distance |
+| **SELECT** | Wait |
+| **START** | Pause and exit the game |
+| **L + START** | Quick save |
+| **R + START** | Quick load |
 
 <details>
-<summary><b>Controls</b></summary>
+<summary><strong>Touchscreen and settings</strong></summary>
 
-<br>
-
-| Button | Does |
-|---|---|
-| Left / right stick | Move / look |
-| CROSS | Use, talk, open |
-| SQUARE | Draw or put away weapons; hold to shout |
-| TRIANGLE | Jump |
-| CIRCLE (hold) | Sprint |
-| L / R | Left hand or block / right hand |
-| D-pad up / down / left / right | Favorites / sneak / first or third person / shout |
-| SELECT + D-pad left / right | Quick keys for two favorites |
-| D-pad left (hold) + right stick | Third-person zoom |
-| SELECT | Skills, magic, items and map; hold for the inventory |
-| SELECT + TRIANGLE | Wait |
-| START | Journal, saving and settings |
-| L + START / R + START | Quick save / quick load |
-
-The full list is in [CONTROLS.md](CONTROLS.md).
+- **Map:** local map and objective and door markers.
+- **Inventory:** items, equipment, books, and letters; switch weapons and magic.
+- **Magic and skills:** select spells, level up, and choose perks.
+- **Journal:** active quests, save and load slots, audio, subtitle, and control settings.
+- **Wide Mode:** upscales the top screen to 800×240. Toggle it in the display settings.
+- **Subtitles:** speaker names and general subtitles can be disabled in settings.
 
 </details>
 
-## Where things are
+## Updating
 
-| Folder | What |
-|---|---|
-| `engine/` | The game: `gfx` drawing, `asset` and `world` loading, `game`, `quest`, `script`, `ui`, `app` and more |
-| `tools/oskc/` | The converters that turn Skyrim's files into the Vita's |
-| `shared/include/osk/` | The file formats both sides agree on |
-| `tests/` | Tests that run on the computer |
-| `bench/` | Test routes and measured results |
-| `scripts/` | Converting, running and measuring |
-| `docs/` | Notes on each part |
+1. Back up `3ds/OpenSK58/`, especially `saves/` and any `settings_intro95.cfg` / `.oss` files.
+2. Install the new CIA with FBI. Existing data and saves remain in place.
+3. Check the release notes. If the data format or converter changed, reconvert and replace **all** files in `OpenSK58` from the new run.
+4. The CTR save image buffer is **1 MiB**. Do not power off the console while a save is being written.
 
-[ARCHITECTURE.md](ARCHITECTURE.md) explains the design, and [TASK_GRAPH.md](TASK_GRAPH.md) lists the work.
+> [!WARNING]
+> Never replace only part of `OpenSK58`. If `OpenSK58.sha256` changed, use the complete set from one conversion.
 
-## Support
+## Troubleshooting
 
-OpenSK-Vita is free. If you'd like to help me spend more time on it, you can
-[sponsor me on GitHub](https://github.com/sponsors/j-w-i). Clear bug reports help just as much.
+| Problem | What to check |
+| --- | --- |
+| Black screen after launching the CIA | Make sure you use a New Nintendo 3DS/2DS with Luma3DS. Verify that the correct CIA is installed and that 178 MB mode is enabled. |
+| Data fails to load | Check that the contents of `OpenSK58` are directly inside `sdmc:/3ds/OpenSK58/`, not in a nested folder. Verify the files against `OpenSK58.sha256`. |
+| No sound or speech | Check volume and audio settings. Voice dialogue requires a voice archive in the source Skyrim copy and a selected voice language during conversion. |
+| Converter stops or reports errors | Check free disk space, Latin paths, and the presence of `Skyrim.esm` + `Update.esm`. Open `conversion.log` in the output folder for the failed step. |
+| Low FPS in a city or on the cart | Try the `Performance` profile, turn off Wide Mode, or reduce effects in settings. Performance depends on the scene and console revision. |
+| A save will not load | Do not mix data from different versions. Restore `saves/` from a backup and check free space on the SD card. |
+| 3DS Recorder does not start | Recording requires 178 MB mode. Start recording after the game has launched rather than only at console boot. |
 
-## Third-party code
+## Developer reference
 
-[meshoptimizer](https://github.com/zeux/meshoptimizer) (MIT) and [stb_truetype](https://github.com/nothings/stb) (MIT) are in
-`third_party/`.
+<details>
+<summary><strong>Build the CIA and run checks</strong></summary>
 
-Two projects taught us a lot, though none of their code is used here: [vitaGL](https://github.com/Rinnegatamante/vitaGL)
-(how the Vita's graphics chip lays out textures) and
-[Community Shaders](https://github.com/doodlum/skyrim-community-shaders) (the formulas behind Skyrim's lighting). Thank you!
+From the repository root, with devkitPro/libctru/Citro3D/OpenDSP installed:
+
+```sh
+source ~/devkitpro-env.sh
+CTR_CHECK_OUT=build/ctr-shared bash engine/app/ctr/build.sh
+```
+
+The build uses `engine/app/ctr/build.sh` and local `makerom`/`ctrtool` binaries. Host checks:
+
+```sh
+cmake --preset host
+cmake --build --preset host -j4
+ctest --test-dir build/host -L fast --timeout 900 --output-on-failure
+```
+
+`engine/app/ctr/test.ps1` runs isolated Azahar scenarios: `-ExitOnly`, `-ContinueProbe`, `-World95 Helgen`, `-World95 CartDSP`, `-World95 Solitude`.
+
+</details>
+
+<details>
+<summary><strong>Prepare release files</strong></summary>
+
+Stage public files without game data:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File release\ctr\package_release.ps1 `
+  -Cia build\ctr-save113\OpenSK-Skyrim-New3DS.cia `
+  -ConverterZip build\OpenSK-3DS-Windows-x64.zip
+```
+
+The script copies the CIA, converter ZIP, readmes, licence, and credits, then writes and verifies `SHA256SUMS.txt` and `manifest.json`.
+
+</details>
+
+### Source and tests
+
+| Directory | Contents |
+| --- | --- |
+| [engine/app/ctr](engine/app/ctr) | PICA200 renderer, audio, intro, test scenarios, and CIA packaging |
+| [engine](engine) | Shared engine: world, actors, quests, UI, and saves |
+| [tools/ctr-converter](tools/ctr-converter) | Windows converter and graphical frontend |
+| [tools/oskc](tools/oskc) | Game data conversion tools |
+| [scripts](scripts) | Build and server scripts |
+| [docs](docs) | Technical notes and decision logs |
+| [release/ctr](release/ctr) | Release readmes and packaging script |
+
+Many tests run on a PC with synthetic data. Real-archive scenarios require environment variables and a prepared data set.
+
+## Credits
+
+- **[OpenSK-Vita](https://github.com/j-w-i/OpenSK-Vita)** — shared engine and converter, base version 1.1.3.
+- **saliam** — “Skyrim logo” model for the 3D HOME Menu banner (CC BY 4.0).
+- **devkitPro, libctru, Citro3D, and OpenDSP** — 3DS development tools, graphics, and audio.
+- **meshoptimizer and FFmpeg** — geometry processing and media handling.
+
+See [CREDITS.md](release/ctr/CREDITS.md) and the licence files inside the converter ZIP for full attributions.
 
 ## License
 
-OpenSK-Vita's own code is under the [MIT license](LICENSE). Code in `third_party/` keeps its own license. The license
-doesn't cover Skyrim: its files, and everything the converters make from them, belong to Bethesda. Use your own copy and
-please don't share converted files.
+OpenSK is distributed under the **MIT License**. See [LICENSE](LICENSE). Third-party components retain their respective licences.
+
+This unofficial fan project is not affiliated with or endorsed by Bethesda Softworks or ZeniMax Media. The Elder Scrolls V: Skyrim and related trademarks belong to their respective owners. **Do not redistribute converted game packs:** they contain assets from the original game.
+
+## Support
+
+If you enjoy OpenSK, you can support development on Boosty. Thank you!
+
+[![Support ponuno on Boosty](https://img.shields.io/badge/Support_ponuno-Boosty-F15F2C?style=for-the-badge)](https://boosty.to/ponuno/donate)
