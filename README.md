@@ -6,7 +6,7 @@
 
 [Installation](#installation) · [Controls](#controls) · [Updating](#updating) · [Troubleshooting](#troubleshooting) · [Support](#support)
 
-OpenSK is an independent, open-source engine for The Elder Scrolls V: Skyrim (2011). This port is based on OpenSK-Vita **v1.1.3** and uses game data from your own copy of the game.
+OpenSK is an independent, open-source engine for The Elder Scrolls V: Skyrim (2011). This port is based on OpenSK-Vita and uses game data from your own copy of the game.
 
 > [!IMPORTANT]
 > **Game files are not included.** You need your own legally obtained copy of Skyrim for Windows. A PC converter prepares the data for your SD card. Once setup is complete, you can play without a PC.
