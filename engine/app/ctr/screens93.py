@@ -21,7 +21,28 @@ def convert(path):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--compare-start"]:
+    if sys.argv[1:2] == ["--maestro"]:
+        # Ignore the FPS and compass strip. Actor motion and particle
+        # seeds can differ, so report both mean error and changed area.
+        root = Path(sys.argv[2])
+        for n in (60, 160, 260, 360):
+            name = f"walk96-{n}.png"
+            with Image.open(root / f"WalkCPU-{name}") as a, Image.open(root / f"WalkMaestro-{name}") as b:
+                delta = ImageChops.difference(a, b).crop((0, 20, 400, 240))
+                mean = sum(ImageStat.Stat(delta).mean) / 3
+                changed = sum(delta.convert("L").histogram()[16:])
+                print(f"Walk {n}: mean error {mean:.3f}/255, pixels with delta >=16: {changed}/88000")
+    elif sys.argv[1:2] == ["--bards"]:
+        # Fixed noon camera: the paving has fine stone edges. When the street
+        # is missing, smooth blue terrain fills this patch instead.
+        with Image.open(sys.argv[2]) as image:
+            gray = image.convert("L")
+            delta = ImageChops.difference(gray, ImageChops.offset(gray, 2, 0))
+            detail = ImageStat.Stat(delta.crop((110, 190, 290, 235))).mean[0]
+            print(f"Bards street paving contrast: {detail:.2f}")
+            if detail < 5:
+                raise SystemExit("Check missing paving before accepting Solitude FPS")
+    elif sys.argv[1:2] == ["--compare-start"]:
         # Stationary Riverwood probe. Ignore the FPS, compass and bottom HUD.
         with Image.open(sys.argv[2]) as first, Image.open(sys.argv[3]) as later:
             box = (0, 60, 400, 210)

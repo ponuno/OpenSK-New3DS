@@ -86,6 +86,9 @@ OskResult osk_audio_prefetch(u64 key);
 /* Returns 0 if the key is unknown, no voice/stream is available, or a one-shot is out of range.
  * The sound starts as soon as its data has arrived (never blocks). */
 OskVoice osk_audio_play(u64 key, const OskPlayParams *p);
+#ifdef OSK_CTR
+void osk_audio_trace108(const char *event, OskVoice voice);
+#endif
 void osk_audio_stop(OskVoice v, f32 fade_seconds);
 void osk_audio_set_volume(OskVoice v, f32 volume);
 void osk_audio_set_pitch(OskVoice v, f32 pitch);

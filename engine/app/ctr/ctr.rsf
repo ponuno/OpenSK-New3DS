@@ -4,7 +4,7 @@
 # mailbox and libctru ndsp need (0x1FF00000-0x1FF7FFFF); makerom's -desc app:7
 # preset only grants the two small default windows and overwrites custom caps.
 BasicInfo:
-  Title: "OpenSK91"
+  Title: "OpenSK"
   CompanyCode: "HB"
   ProductCode: "CTR-HB-OS91"
   ContentType: Application
@@ -87,7 +87,7 @@ AccessControlInfo:
   CanShareDeviceMemory: false
   RunnableOnSleep: false
   SpecialMemoryArrange: false
-  CanAccessCore2: false
+  CanAccessCore2: true
   FileSystemAccess:
    - CategorySystemApplication
    - CategoryHardwareCheck
@@ -217,7 +217,7 @@ AccessControlInfo:
   ServiceAccessControl:
    - $hioFIO
    - $hostio0
-   - $hostio1
+   - csnd:SND
    - cfg:u
    - fs:USER
    - gsp::Gpu

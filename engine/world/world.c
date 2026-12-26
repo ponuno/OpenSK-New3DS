@@ -2048,6 +2048,10 @@ void osk_world_update(const f32 cam_pos[3], const f32 cam_vel[3]) {
         st->cells_terrain_resident += osk_res_terrain_gpu(s->terrain) != 0;
     }
     st->cell_heap_used = (u32)oskshim_heap_used(W.cell_heap);
+#ifdef OSK_CTR
+    st->cell_heap_reserved = (u32)oskshim_heap_growth(W.cell_heap) +
+        (W.cfg.cell_heap_bytes < (3u << 20) ? W.cfg.cell_heap_bytes : (3u << 20));
+#endif
     st->pending_cell_requests = W.cell_inflight;
     st->lod_active = W.lod_active_count;
     st->update_us = (u32)(oskshim_time_us() - t0);
@@ -4688,8 +4692,15 @@ OskResult osk_world_init(const OskWorldConfig *cfg) {
     W.lod_active = (LodActive *)oskshim_alloc(sizeof(LodActive) * (W.cfg.max_lod_active + 1));
     W.lod_mtx = (LodMtx *)oskshim_alloc(sizeof(LodMtx) * (W.cfg.max_lod_active + LOD_MTX_SPARE));
     if (W.lod_mtx) memset(W.lod_mtx, 0, sizeof(LodMtx) * (W.cfg.max_lod_active + LOD_MTX_SPARE));
-    W.cell_heap_mem = (u8 *)oskshim_alloc(W.cfg.cell_heap_bytes);
-    W.cell_heap = W.cell_heap_mem ? oskshim_heap_create(W.cell_heap_mem, W.cfg.cell_heap_bytes) : NULL;
+    size_t initial_cells = W.cfg.cell_heap_bytes;
+#ifdef OSK_CTR
+    if (initial_cells > (3u << 20)) initial_cells = 3u << 20;
+#endif
+    W.cell_heap_mem = (u8 *)oskshim_alloc(initial_cells);
+    W.cell_heap = W.cell_heap_mem ? oskshim_heap_create(W.cell_heap_mem, initial_cells) : NULL;
+#ifdef OSK_CTR
+    if (W.cell_heap) oskshim_heap_allow_growth(W.cell_heap, W.cfg.cell_heap_bytes - initial_cells);
+#endif
     W.fade_mem = W.cfg.fade_frames ? (f32(*)[12])oskshim_alloc(sizeof(f32) * 12 * FADE_MTX_MAX * 2) : NULL; /* optional */
     W.fade_mtx = W.fade_mem;
     if (!W.cells || !W.scratch || !W.lod_active || !W.lod_mtx || !W.cell_heap) {
@@ -4764,6 +4775,9 @@ void osk_world_shutdown(void) {
     oskshim_free(W.scratch);
     oskshim_free(W.lod_active);
         oskshim_free(W.lod_mtx);
+#ifdef OSK_CTR
+    oskshim_heap_release_growth(W.cell_heap);
+#endif
     oskshim_free(W.cell_heap_mem);
     oskshim_free(W.fade_mem);
     oskshim_free(WO.mem);

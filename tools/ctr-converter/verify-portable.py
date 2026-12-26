@@ -31,7 +31,12 @@ def verify(archive, data, expected_maps=()):
         required = set(("world_tamriel.osk world_tamriel_batched.osk worlds.osk interiors.osk "
                         "meshes.osk collision.osk navmesh.osk navroute.osk physics.osk doors.osk "
                         "textures.osk maps58.bin maps58.idx oct94.bin land55.bin height26.bin ridge74.bin "
-                        "clouds26.bin water25.bin rooms95.bin fx95.bin actors_npc.osk").split())
+                        "clouds26.bin water25.bin rooms95.bin fx95.bin actors_npc.osk "
+                        "sounds.osk music.osk soundscape.osk panels88.bin radar88.bin hud95.bin "
+                        "language93.txt title93.bin chargen.osk chargen_tex.osk skillsky.osk "
+                        "map.osk menu_meshes.osk menu_textures.osk menu_lock.osk menu_lock_tex.osk "
+                        "menu_books.osk menu_books_tex.osk menu_notes.osk menu_notes_tex.osk "
+                        "menu_particles.osk magic88.bin").split())
         assert required <= files, required-files
         for line in entries:
             expected,name = line.split("  ")

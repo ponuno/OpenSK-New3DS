@@ -16,7 +16,7 @@
  *   - OSK_SYNTH_PARTICLE billboards and OSK_SYNTH_RIBBON trails
  *     (world fire, embers, smoke, spell particles, effect shaders).
  *
- * PICA has one texture unit; dynfx92.h evaluates palette rows on the ARM11
+ * The default path in dynfx92.h evaluates palette rows on the ARM11
  * from the original baked maps and preserves the released vertex programs'
  * inputs.  Indices from every source remain submesh-local (each stream is
  * bound at its own vertex base).  The union fields (bones / particles,
@@ -27,11 +27,17 @@
 #include "../../world/synth_mesh.h"
 #include "dynfx92.h"
 
+extern bool npc111;
+extern float ctr_detail_distance111(unsigned slot);
+
 enum {
-    DYN_SKIN_CHOICES = 256,
-    DYN_SKIN_PARTS = 128,
-    DYN_SKIN_NV = 36000,
-    DYN_SKIN_NI = 120000,
+    DYN_SKIN_CHOICES = 384,
+    DYN_SKIN_PARTS = DYN_SKIN_CHOICES,
+    /* Extra space is for complete low-detail outfits in crowds only. */
+    DYN_SKIN_TARGET = 36000,
+    DYN_SKIN_NV = 56000,
+    DYN_EXTRA_NV = 18000,
+    DYN_SKIN_NI = 180000,
     DYN_FX_CHOICES = 96,
     DYN_FX_PARTS = 48,
     DYN_FX_NV = 6000,
@@ -45,6 +51,7 @@ typedef struct {
     /* A pose changes XYZ every frame. Keep cached colours out of those
        cache lines, and UVs independent of lighting changes. */
     float skin_v[DYN_SKIN_NV][3];
+    u8 extra[DYN_EXTRA_NV][4];
     u8 skin_rgba[DYN_SKIN_NV][4];
     float skin_uv[DYN_SKIN_NV][2];
     u16 skin_idx[DYN_SKIN_NI];
@@ -59,11 +66,12 @@ typedef struct {
 static DynArena *dyn_arena[2];
 static unsigned dyn_bank, dyn_skin_nv, dyn_skin_ni, dyn_fx_nv, dyn_fx_ni;
 static unsigned skin_slots[2];
+static unsigned fx_slots96[2],extra_end96;
 /* Preserve the two original rounding rules: weights multiply by a
    reciprocal, vertex alpha and hair masks divide directly. */
 static float skin_weight93[256],skin_unit93[256];
 static unsigned dyn_ptc_v;
-static bool dyn_ready, dyn_frame_active;
+static bool dyn_ready;
 static unsigned dyn_skin_parts, dyn_fx_parts, dyn_sprites, dyn_missing, dyn_calls;
 static unsigned skin_capacity96,skin_texture96,skin_culled96;
 static unsigned dyn_body_parts, dyn_animated_fx, dyn_falloff_fx, dyn_palette_fx;
@@ -91,7 +99,9 @@ static void dyn_ptc_indices(DynArena *a) {
     GSPGPU_FlushDataCache(a->ptc_idx, sizeof a->ptc_idx);
 }
 
+#include "maestro96.h"
 static bool dyn_init(void) {
+    maestro_init96();
     for (unsigned i=0;i<256;i++) {
         skin_weight93[i]=i*(1.f/255.f);
         skin_unit93[i]=i/255.f;
@@ -109,10 +119,11 @@ static bool dyn_init(void) {
     return true;
 }
 static void dyn_shutdown(void) {
+    maestro_close96();
     skin_slots[0]=skin_slots[1]=0;
+    fx_slots96[0]=fx_slots96[1]=0;
     for (int i = 0; i < 2; i++) if (dyn_arena[i]) { linearFree(dyn_arena[i]); dyn_arena[i] = NULL; }
     dyn_ready = false;
-    dyn_frame_active = false;
 }
 
 /* Static submeshes the static model path must leave to dynamic92 (or drop,
@@ -175,6 +186,34 @@ static bool dyn_player(const OskDrawItem *d) {
 }
 
 static void dyn_sort(DynChoice *a, unsigned n) {
+    /* A crowd can contain hundreds of parts in material order. Move short indices
+       during the stable merge, then gather the descriptors once. Keep the
+       insertion sort for the small particle/effect lists. */
+    if (n>=48) {
+        unsigned j=1;
+        while (j<n && a[j-1].score>=a[j].score) j++;
+        if (j==n) return;
+        static DynChoice sorted[DYN_SKIN_CHOICES];
+        static u16 indices[2][DYN_SKIN_CHOICES];
+        _Static_assert(DYN_FX_CHOICES<=DYN_SKIN_CHOICES && DYN_PTC_CHOICES<=DYN_SKIN_CHOICES,
+                       "dynamic sort scratch capacity");
+        u16 *src=indices[0],*dst=indices[1];
+        for (unsigned i=0;i<n;i++) src[i]=i;
+        for (unsigned width=1;width<n;width*=2) {
+            for (unsigned lo=0;lo<n;lo+=2*width) {
+                unsigned mid=lo+width<n?lo+width:n;
+                unsigned end=mid+width<n?mid+width:n;
+                unsigned left=lo,right=mid;
+                for (unsigned i=lo;i<end;i++)
+                    dst[i]=right<end && (left==mid || a[src[right]].score>a[src[left]].score)
+                        ?src[right++]:src[left++];
+            }
+            u16 *tmp=src; src=dst; dst=tmp;
+        }
+        for (unsigned i=0;i<n;i++) sorted[i]=a[src[i]];
+        memcpy(a,sorted,n*sizeof *a);
+        return;
+    }
     for (unsigned i = 1; i < n; i++) {
         DynChoice key = a[i];
         unsigned j = i;
@@ -195,6 +234,21 @@ static unsigned dyn_map(u64 key) {
 
 extern int ctr95_preview_active(void);
 static bool preview_face95;
+/* Source order is by material and pass. Once full, evict the entire
+ * lowest-priority group (including any future parts with that score). */
+static bool skin_room111(float score,float *cut) {
+    if (score<=*cut) return false;
+    if (dyn_skin_count<DYN_SKIN_CHOICES) return true;
+    float low=score;
+    for (unsigned i=0;i<dyn_skin_count;i++)
+        if (dyn_skin[i].score<low) low=dyn_skin[i].score;
+    *cut=low;
+    unsigned n=0;
+    for (unsigned i=0;i<dyn_skin_count;i++)
+        if (dyn_skin[i].score>low) dyn_skin[n++]=dyn_skin[i];
+    dyn_skin_count=n;
+    return score>low;
+}
 static void dyn_prepare(const OskAppFrame *f, float tx, float ty) {
     dyn_skin_count = dyn_fx_count = dyn_ptc_count = 0;
     if (!dyn_ready) return;
@@ -202,7 +256,8 @@ static void dyn_prepare(const OskAppFrame *f, float tx, float ty) {
     const float *sun = f->view.sun_dir;
     (void)sun;
     preview_face95=false;
-    for (unsigned i = 0; i < f->draws.count && dyn_skin_count < DYN_SKIN_CHOICES; i++) {
+    float skin_cut111=-1.f;
+    for (unsigned i = 0; i < f->draws.count; i++) {
         const OskDrawItem *d = &f->draws.items[i];
         /* bones is unioned with particles/lod_cut: particle and LOD items are
          * not skinned and must stay out of this list. */
@@ -232,11 +287,20 @@ static void dyn_prepare(const OskAppFrame *f, float tx, float ty) {
              * Use the same posed depth for every piece of its outfit. */
             unsigned depth=d->sort_key&0xffffffu;
             if ((d->sort_key>>OSK_SORT_PASS_SHIFT)==OSK_PASS_TRANSLUCENT) depth=0xffffffu-depth;
+            if (npc111) depth&=~1u; /* veil's translucent order bit */
             score=16777216.f-depth;
-            x=y=0.f;
+            x=npc111?ctr_detail_distance111((depth>>1)&63u):0.f;
+            y=0.f;
         } else if (!dyn_sphere_visible(&f->view, d->world, h->sphere, tx, ty, &score, &x, &y)) {
             skin_culled96++;
             continue;
+        }
+        if (npc111) {
+            if (!skin_room111(score,&skin_cut111)) continue;
+        } else if (dyn_skin_count == DYN_SKIN_CHOICES) {
+            static unsigned overflow108;
+            if (!overflow108++) OSK_LOGW("CTR108 skin list full at %u", dyn_skin_count);
+            break;
         }
         unsigned tex = dyn_map(mat->diffuse_key);
         if (dyn_player(d) && osk_app_race_menu_open() && !tex) {
@@ -244,7 +308,12 @@ static void dyn_prepare(const OskAppFrame *f, float tx, float ty) {
             if (misses++<12) OSK_LOGW("CTR95 preview texture %016llx shader %u vertices %u",
                 (unsigned long long)mat->diffuse_key,mat->shader_class,(unsigned)s->vertex_count);
         }
-        if (mat->diffuse_key && !tex) { dyn_missing++; skin_texture96++; continue; }
+        if (mat->diffuse_key && !tex) {
+            dyn_missing++; skin_texture96++;
+            /* Keep solid geometry while its map streams. White map 0
+             * cannot represent cutout cards or transparent materials. */
+            if (!npc111 || d->snow!=OSK_DRAW_BODY || dyn_player(d) || d->pass!=OSK_PASS_OPAQUE) continue;
+        }
         if (mat->env_mask_key && (mat->flags & (OSK_MAT_PALETTE_COLOR | OSK_MAT_PALETTE_ALPHA)))
             dyn_pal_get(mat->env_mask_key); /* preload before C3D_FrameBegin */
         DynChoice *c = &dyn_skin[dyn_skin_count++];
@@ -255,6 +324,11 @@ static void dyn_prepare(const OskAppFrame *f, float tx, float ty) {
         c->no_zwrite = (mat->flags & OSK_MAT_NO_ZWRITE) != 0;
         c->no_ztest = (mat->flags & OSK_MAT_NO_ZTEST) != 0;
         c->through = (dyn_in_through(f, i) || c->no_ztest) ? 1 : 0;
+    }
+    static unsigned peak108;
+    if (dyn_skin_count>peak108) {
+        peak108=dyn_skin_count;
+        if (peak108>=256) OSK_LOGI("CTR108 skin peak %u",peak108);
     }
     dyn_sort(dyn_skin, dyn_skin_count);
 
@@ -384,6 +458,7 @@ static void dyn_set_state(bool blended, bool depth_test, bool depth_write,
    The diffuse texture itself is still filtered per pixel on the GPU. */
 static void dyn_actor_sample(unsigned id,float u,float v,float rgb[3]) {
     const typeof(*maps) *m=maps+id;
+    if (m->packed) return; /* unexpected generated material: retain caller's default tint */
     static const u8 spread[8]={0,1,4,5,16,17,20,21};
     unsigned w=m->tex.width,h=m->tex.height;
     unsigned x=(int)(u*w)&(w-1), y=(int)(v*h)&(h-1);
@@ -400,14 +475,54 @@ static unsigned dyn_face_draws,dyn_skin_tints,dyn_hair_draws;
    occupied the same range. A shorter frame invalidates its unused tail. */
 typedef struct {
     u32 mesh,sub,vo,io,tex,mask,lod_offset;
-    u8 tint[4],actor[4],shade;
+    u8 tint[4],actor[4],shade,gpu;
     float sun[3];
 } SkinStamp93;
 static SkinStamp93 skin_stamps[2][DYN_SKIN_CHOICES];
+static unsigned skin_copied96;
+static bool skin_light96(const SkinStamp93 *st,const DynChoice *c,const float sun[3]) {
+    const OskDrawItem *d=c->d;
+    if (st->tex!=c->tex || st->mask!=c->facetint || st->shade!=d->sun_shade ||
+        memcmp(st->tint,d->tint,4) || memcmp(st->actor,d->actor_tint,4)) return false;
+    float x=st->sun[0]-sun[0],y=st->sun[1]-sun[1],z=st->sun[2]-sun[2];
+    return x*x+y*y+z*z<.02f*.02f;
+}
+/* The FX stream also contains stationary translucent architecture. Track
+ * the exact arena ranges, including any intervening ribbon draws. */
+typedef struct {
+    u32 mesh,sub,vo,io;
+    float world[12],sun[3];
+    u8 tint[4];
+    OskMatAnimState material;
+    bool ramp;
+} FxStamp96;
+static FxStamp96 fx_stamps96[2][DYN_FX_CHOICES];
+static unsigned fx_slot96,fx_reuse96,fx_total96;
+static unsigned fx_lit96,fx_palette96,fx_simple96,fx_view96;
+static u64 walk_fx_ticks96;
 static unsigned skin_slot,skin_cached,skin_vertices,skin_rigid;
+static unsigned skin_gpu_vertices,skin_gpu_bones;
+static float skin_cmd_peak;
+static unsigned skin_gpu_layout;
+static void skin_layout96(unsigned gpu) {
+    if (gpu==skin_gpu_layout) return;
+    skin_gpu_layout=gpu;
+    C3D_BoolUnifSet(GPU_VERTEX_SHADER,screen.skinned,gpu!=0);
+    C3D_BoolUnifSet(GPU_VERTEX_SHADER,screen.four,gpu==2);
+    if (!gpu) { world_layout96(true); return; }
+    C3D_AttrInfo *attrs=C3D_GetAttrInfo();
+    AttrInfo_Init(attrs);
+    AttrInfo_AddLoader(attrs,0,GPU_SHORT,4);
+    AttrInfo_AddLoader(attrs,1,GPU_UNSIGNED_BYTE,4);
+    AttrInfo_AddLoader(attrs,2,GPU_FLOAT,2);
+    AttrInfo_AddLoader(attrs,3,GPU_UNSIGNED_BYTE,4);
+    if (gpu==2) AttrInfo_AddLoader(attrs,4,GPU_UNSIGNED_BYTE,4);
+}
 static unsigned skin_dirty_v,skin_dirty_i,skin_dirty_rgba;
 static unsigned skin_first_v,skin_first_i,skin_first_rgba;
 static void skin_forget93(u32 mesh) {
+    for (unsigned b=0;b<2;b++) for (unsigned i=0;i<fx_slots96[b];i++)
+        if (fx_stamps96[b][i].mesh==mesh) fx_stamps96[b][i].mesh=0;
     for (unsigned b=0;b<2;b++) for (unsigned i=0;i<skin_slots[b];i++)
         if (skin_stamps[b][i].mesh==mesh) skin_stamps[b][i].mesh=0;
 }
@@ -473,8 +588,16 @@ static unsigned skin_positions93(float dst[][3],const u8 *src,unsigned count,
 /* actor.c emits the same sort depth for the head, clothing and body even
  * when they have separate transforms. Reserve both passes before drawing. */
 static const Skin95Range *skin_plan96[DYN_SKIN_CHOICES];
+/* Trial writes are group-local: a group that exceeds the remaining part
+ * budget must not write past skin_plan96 before it is rejected. */
+static const Skin95Range *skin_trial96[DYN_SKIN_CHOICES];
 static unsigned skin_groups96,skin_omitted96,skin_min_v96,skin_min_i96;
+static unsigned skin_drops96,skin_peak_v96,skin_peak_i96;
 static bool trace_seat96;
+/* Above half the soft budget gradually bring the baked LODs closer.
+ * The first 220 world units are unaffected. For nearby actors allow
+ * up to 6000 extra vertices, only after reserving every other outfit. */
+static float skin_pressure111;
 static const Skin95Range *skin_cost96(const OskAppFrame *f,const DynChoice *c,unsigned minimum,
                                       unsigned *v,unsigned *n) {
     const OskDrawItem *d=c->d;
@@ -486,6 +609,10 @@ static const Skin95Range *skin_cost96(const OskAppFrame *f,const DynChoice *c,un
     unsigned item=(unsigned)(d-f->draws.items);
     float distance=d->snow==OSK_DRAW_BODY && !dyn_player(d)?
         f->view.z_near+(16777216.f-c->score)*(f->view.z_far-f->view.z_near)/16777215.f:-1.f;
+    if (npc111 && distance>=0.f) {
+        distance=c->x;
+        if (minimum<2 && distance>220.f) distance+=(distance-220.f)*skin_pressure111;
+    }
     const Skin95Range *lod=skin95_choose(h,d->submesh,sp->palette_count,d->world,f->view.cam_pos,
         item>=f->fp_first && item-f->fp_first<f->fp_count,distance,minimum);
     *v+=lod?lod->vertices:s->vertex_count;
@@ -498,26 +625,47 @@ static void skin_plan_frame96(const OskAppFrame *f) {
     /* Reserve the cheapest representation for each remaining body. Spend
      * only the surplus on closer actors, including translucent head parts. */
     static struct { unsigned v,n; } reserve96[DYN_SKIN_CHOICES+1];
+    static const Skin95Range *minimum108[DYN_SKIN_CHOICES];
     unsigned rv=0,rn=0;
     reserve96[dyn_skin_count].v=reserve96[dyn_skin_count].n=0;
     for (unsigned j=dyn_skin_count;j--;) {
-        skin_cost96(f,dyn_skin+j,2,&rv,&rn);
+        minimum108[j]=skin_cost96(f,dyn_skin+j,2,&rv,&rn);
         reserve96[j].v=rv; reserve96[j].n=rn;
     }
     skin_min_v96=rv; skin_min_i96=rn;
+    if (npc111) {
+        float pv=(float)rv/DYN_SKIN_TARGET, pi=(float)rn/120000.f;
+        float pressure=(pv>pi?pv:pi)-.5f;
+        skin_pressure111=pressure<0.f?0.f:pressure>.5f?.5f:pressure;
+    }
+    if (rv>skin_peak_v96) skin_peak_v96=rv;
+    if (rn>skin_peak_i96) skin_peak_i96=rn;
     for (unsigned first=0;first<dyn_skin_count;) {
         const DynChoice *c=dyn_skin+first;
         bool body=c->d->snow==OSK_DRAW_BODY;
         unsigned end=first+1;
-        while (body && end<dyn_skin_count && dyn_skin[end].score==c->score) end++;
+        while (body && end<dyn_skin_count && dyn_skin[end].d->snow==OSK_DRAW_BODY &&
+               dyn_skin[end].score==c->score) end++;
         unsigned v=0,n=0;
         bool fits=false;
-        for (unsigned quality=0;quality<=2;quality++) {
-            v=n=0;
-            for (unsigned j=first;j<end;j++)
-                skin_plan96[count+j-first]=skin_cost96(f,dyn_skin+j,quality,&v,&n);
+        bool near111=npc111 && body && c->x<=220.f;
+        unsigned target_v=near111?42000:DYN_SKIN_TARGET, target_i=near111?140000:120000;
+        /* When even the minimum exceeds the soft target, both higher
+           quality trials would be discarded. Keep the hard cap unchanged. */
+        unsigned start_quality=!dyn_player(c->d) &&
+            (nv+reserve96[first].v>target_v || ni+reserve96[first].n>target_i)?2:0;
+        for (unsigned quality=start_quality;quality<=2;quality++) {
+            if (quality==2) {
+                v=reserve96[first].v-reserve96[end].v;
+                n=reserve96[first].n-reserve96[end].n;
+                memcpy(skin_trial96,minimum108+first,(end-first)*sizeof *skin_trial96);
+            } else {
+                v=n=0;
+                for (unsigned j=first;j<end;j++)
+                    skin_trial96[j-first]=skin_cost96(f,dyn_skin+j,quality,&v,&n);
+            }
             if (quality<2 && !dyn_player(c->d) &&
-                (nv+v+reserve96[end].v>DYN_SKIN_NV || ni+n+reserve96[end].n>DYN_SKIN_NI)) continue;
+                (nv+v+reserve96[end].v>target_v || ni+n+reserve96[end].n>target_i)) continue;
             if (nv+v<=DYN_SKIN_NV && ni+n<=DYN_SKIN_NI && count+end-first<=DYN_SKIN_PARTS) {
                 fits=true;
                 break;
@@ -528,6 +676,7 @@ static void skin_plan_frame96(const OskAppFrame *f) {
                      16777216.f-c->score,end-first,v,n,(unsigned)fits);
         if (fits) {
             nv+=v; ni+=n;
+            memcpy(skin_plan96+count,skin_trial96,(end-first)*sizeof *skin_plan96);
             if (count!=first) memmove(dyn_skin+count,dyn_skin+first,(end-first)*sizeof *dyn_skin);
             count+=end-first;
             skin_groups96++;
@@ -535,8 +684,22 @@ static void skin_plan_frame96(const OskAppFrame *f) {
         first=end;
     }
     dyn_skin_count=count;
+    skin_drops96+=skin_omitted96;
 }
+/* CPU-only staging. Citro3D copies uniforms into the command list at draw
+ * time, so only the vertex/index streams need alternating banks. */
+enum { SKIN_BONES105=1200 };
+static C3D_FVec skin_rows105[3*SKIN_BONES105];
+typedef struct {
+    unsigned vo,io,count;
+    u16 bone;
+    u8 palette,layout,cutoff;
+    bool effect,alpha_test,colorize;
+} SkinDraw105;
+static SkinDraw105 skin_draw105[DYN_SKIN_CHOICES];
 static bool dyn_skin_item(DynArena *a, const DynChoice *c, const OskAppFrame *f) {
+    SkinDraw105 *draw=&skin_draw105[c-dyn_skin];
+    draw->count=0;
     const OskDrawItem *d = c->d;
     const u8 *base = (const void *)(uintptr_t)d->mesh;
     const OskMeshHeader *h = (const OskMeshHeader *)base;
@@ -567,12 +730,22 @@ static bool dyn_skin_item(DynArena *a, const DynChoice *c, const OskAppFrame *f)
         const float *b = bones + 12 * (lod ? base[lod->offset+j] : j);
         for (int r = 0; r < 3; r++) for (int k = 0; k < 4; k++) {
             float v = w[r * 4] * b[k] + w[r * 4 + 1] * b[4 + k] +
-                      w[r * 4 + 2] * b[8 + k] + (k == 3 ? w[r * 4 + 3] : 0.f);
+                      w[r * 4 + 2] * b[8 + k] + (k == 3 ? w[r * 4 + 3]-f->view.cam_pos[r] : 0.f);
             comb[j][r * 4 + k] = v;
         }
     }
     DynFxMat q;
-    dyn_fxmat_init(&q, h, s->material, mat, &f->view);
+    if (!(h->flags&OSK_MESH_F_MATANIM) && !(mat->flags&OSK_MAT_EFFECT) &&
+        mat->shader_class!=OSK_SHADER_EFFECT) {
+        /* Static skin materials never sample a palette, falloff or lighting
+           animation. Only the UV transform and opacity are used below. */
+        q.effect=0;
+        q.touched=0;
+        q.cutoff=mat->alpha_ref;
+        q.s.alpha=mat->alpha;
+        memcpy(q.s.uv_scale,mat->uv_scale,sizeof q.s.uv_scale);
+        memcpy(q.s.uv_offset,mat->uv_offset,sizeof q.s.uv_offset);
+    } else dyn_fxmat_init(&q, h, s->material, mat, &f->view);
     bool effect = q.effect != 0;
     bool falloff_on = effect && (mat->flags & OSK_MAT_EFFECT_FALLOFF) != 0;
     float sx = q.s.uv_scale[0] != 0.f ? q.s.uv_scale[0] : 1.f;
@@ -598,18 +771,92 @@ static bool dyn_skin_item(DynArena *a, const DynChoice *c, const OskAppFrame *f)
         stamp->sub==d->submesh && stamp->lod_offset==(lod ? lod->offset : 0);
     bool uv_hit=same && stamp->vo==dyn_skin_nv;
     bool idx_hit=same && stamp->io==dyn_skin_ni;
-    bool hit=uv_hit && idx_hit && stamp->tex==c->tex && stamp->mask==c->facetint && stamp->shade==d->sun_shade &&
-        !memcmp(stamp->tint,d->tint,4) && !memcmp(stamp->actor,d->actor_tint,4);
-    for (int k=0;hit && k<3;k++) hit=fabsf(stamp->sun[k]-sun[k])<.003f;
+    /* Compare against the last actual relight, so small changes accumulate.
+       A 0.02 change in unit sun direction changes the diffuse multiplier
+       by at most 0.009 for a unit normal. */
+    bool hit=uv_hit && skin_light96(stamp,c,sun);
     skin_slot++;
     skin_vertices+=s->vertex_count;
     if (!idx_hit) {
+        if (hit) stamp->io=dyn_skin_ni;
         if (!skin_dirty_i) skin_first_i=dyn_skin_ni;
         skin_dirty_i=dyn_skin_ni+s->index_count;
     }
+    /* Two-weight LODs fit the same 12 bytes as a CPU-skinned float3.
+       Keep effects, morph previews and large palettes on the CPU. */
+    bool gpu=stable && pal && pal<=30 && s->vertex_count>=48 && skin_gpu_bones+pal<=SKIN_BONES105 &&
+        (refs || dyn_skin_nv+s->vertex_count<=DYN_EXTRA_NV);
+    bool packed_hit=uv_hit && stamp->gpu;
+    /* A change in draw order shifts the entire packed suffix. Recover
+     * immutable attributes from the previous bank, which PICA only reads.
+     * Always recompute CPU poses and upload current bone matrices. */
+    if (!hit && stable && s->vertex_count>=48) {
+        unsigned prev=dyn_bank^1;
+        const DynArena *old=dyn_arena[prev];
+        for (unsigned i=0;i<skin_slots[prev];i++) {
+            const SkinStamp93 *st=&skin_stamps[prev][i];
+            if (st->mesh!=d->mesh || st->sub!=d->submesh ||
+                st->lod_offset!=(lod?lod->offset:0) || !skin_light96(st,c,sun)) continue;
+            if (!uv_hit) {
+                memcpy(outuv,old->skin_uv+st->vo,s->vertex_count*sizeof *outuv);
+                if (!skin_dirty_v) skin_first_v=dyn_skin_nv;
+                skin_dirty_v=dyn_skin_nv+s->vertex_count;
+            }
+            memcpy(rgba,old->skin_rgba+st->vo,s->vertex_count*sizeof *rgba);
+            if (!skin_dirty_rgba) skin_first_rgba=dyn_skin_nv;
+            skin_dirty_rgba=dyn_skin_nv+s->vertex_count;
+            if (gpu && !packed_hit && st->gpu) {
+                memcpy(outv,old->skin_v+st->vo,s->vertex_count*sizeof *outv);
+                if (!refs) {
+                    memcpy(a->extra+dyn_skin_nv,old->extra+st->vo,s->vertex_count*4);
+                    extra_end96=dyn_skin_nv+s->vertex_count;
+                }
+                packed_hit=true;
+            }
+            *stamp=*st;
+            stamp->vo=dyn_skin_nv;
+            stamp->io=dyn_skin_ni;
+            skin_copied96+=s->vertex_count;
+            hit=true;
+            break;
+        }
+    }
+    if (gpu) {
+        skin_gpu_vertices+=s->vertex_count;
+        C3D_FVec *rows=skin_rows105+3*skin_gpu_bones;
+        draw->bone=skin_gpu_bones;
+        skin_gpu_bones+=pal;
+        for (unsigned j=0;j<pal;j++) for (unsigned r=0;r<3;r++) {
+            const float *p=comb[j]+4*r;
+            *rows++=FVec4_New(p[0]*scl[0],p[1]*scl[1],p[2]*scl[2],
+                              p[3]+p[0]*bias[0]+p[1]*bias[1]+p[2]*bias[2]);
+        }
+        if (!packed_hit && !refs) {
+            for (unsigned j=0;j<s->vertex_count;j++) {
+                const u8 *v=src+j*h->vertex_stride;
+                u8 *dst=(u8*)outv[j],*extra=a->extra[dyn_skin_nv+j];
+                memcpy(dst,v,8);
+                for (unsigned k=0;k<4;k++) {
+                    u8 *pair=k<2?dst+8:extra;
+                    pair[k&1]=v[24+k]<pal?3*v[24+k]:0;
+                    pair[2+(k&1)]=v[28+k];
+                }
+            }
+            extra_end96=dyn_skin_nv+s->vertex_count;
+        }
+        if (!packed_hit && refs) for (unsigned j=0;j<s->vertex_count;j++) {
+            const Skin95Ref *ref=refs+j;
+            u8 *dst=(u8 *)outv[j];
+            memcpy(dst,src+ref->source*h->vertex_stride,8);
+            dst[8]=3*ref->bone[0];
+            dst[9]=ref->weight[1]?3*ref->bone[1]:dst[8];
+            dst[10]=ref->weight[0];
+            dst[11]=ref->weight[1];
+        }
+    }
     if (hit) {
         skin_cached+=s->vertex_count;
-        skin_rigid+=skin_positions93(outv,src,s->vertex_count,h,comb,pal,refs);
+        if (!gpu) skin_rigid+=skin_positions93(outv,src,s->vertex_count,h,comb,pal,refs);
     } else {
     if (!skin_dirty_rgba) skin_first_rgba=dyn_skin_nv;
     skin_dirty_rgba=dyn_skin_nv+s->vertex_count;
@@ -629,17 +876,19 @@ static bool dyn_skin_item(DynArena *a, const DynChoice *c, const OskAppFrame *f)
             tint[k]=d->actor_tint[k]*(d->actor_tint[3]/255.f);
     }
     const u8 *src0=src;
+    const float skin_ambient93=sqrtf(0.38f); /* Loop-invariant on ARM11. */
     for (u32 j = 0; j < s->vertex_count; j++) {
         src=src0+(refs ? refs[j].source : j)*h->vertex_stride;
+        float wn[3] = {0.f, 0.f, 0.f};
+        const s8 *nrm = (const s8 *)(src + 8);
+        if (!gpu) {
         const s16 *q0 = (const s16 *)src;
         float px = q0[0] * scl[0] + bias[0];
         float py = q0[1] * scl[1] + bias[1];
         float pz = q0[2] * scl[2] + bias[2];
         const u8 *bi = refs ? refs[j].bone : src + 24;
         const u8 *bw = refs ? refs[j].weight : src + 28;
-        const s8 *nrm = (const s8 *)(src + 8);
         float ox = 0.f, oy = 0.f, oz = 0.f;
-        float wn[3] = {0.f, 0.f, 0.f};
         if (!falloff_on && bw[0]==255 && bi[0]<pal) {
             /* A relight still needs the original, unfolded cold-path
                arithmetic, but a single weight of 255 multiplies by one. */
@@ -665,6 +914,7 @@ static bool dyn_skin_item(DynArena *a, const DynChoice *c, const OskAppFrame *f)
             }
         }
         outv[j][0] = ox; outv[j][1] = oy; outv[j][2] = oz;
+        }
         float u=0.f,v0=0.f;
         if (!uv_hit || skin || face) {
             u=model_uv(((const u16 *)src)[6])*sx+q.s.uv_offset[0];
@@ -675,20 +925,21 @@ static bool dyn_skin_item(DynArena *a, const DynChoice *c, const OskAppFrame *f)
             }
         }
         if (effect) {
-            float fade = falloff_on ? dyn_fx_falloff(&q, wn, outv[j], f->view.cam_pos) : 1.f;
+            float wp[3];
+            for (int k=0;k<3;k++) wp[k]=outv[j][k]+f->view.cam_pos[k];
+            float fade = falloff_on ? dyn_fx_falloff(&q, wn, wp, f->view.cam_pos) : 1.f;
             float color[4];
-            dyn_fx_shade(&q, outv[j], src + 16, d->tint, fade, color);
+            dyn_fx_shade(&q, wp, src + 16, d->tint, fade, color);
             for (int k=0;k<4;k++) rgba[j][k]=(u8)(255.f*fminf(1.f,fmaxf(0.f,color[k]))+.5f);
         } else {
             float light = 1.f;
             const s8 *n = nrm;
-            float dot = (n[0] * sun[0] + n[1] * sun[1] + n[2] * sun[2]) / 127.f;
+            float dot = (n[0] * sun[0] + n[1] * sun[1] + n[2] * sun[2]) * (1.f/127.f);
             /* ARM11 newlib calls out for each fminf/fmaxf. */
             dot = dot > 0.f ? (dot < 1.f ? dot : 1.f) : 0.f;
             float full = sqrtf(0.38f + 0.52f * dot);
-            float k = sqrtf(0.38f);
-            light = (k + (full - k) * shade_keep) / 255.f;
-            if (portrait) light=(1.03f+.22f*dot)/255.f;
+            light = (skin_ambient93 + (full - skin_ambient93) * shade_keep) * (1.f/255.f);
+            if (portrait) light=(1.03f+.22f*dot)*(1.f/255.f);
             float rgb[3];
             for (int k2 = 0; k2 < 3; k2++) rgb[k2] = src[16 + k2] * light;
             if (d->tint[3]) for (int k2 = 0; k2 < 3; k2++) rgb[k2] *= d->tint[k2] * (1.f / 255.f);
@@ -711,30 +962,78 @@ static bool dyn_skin_item(DynArena *a, const DynChoice *c, const OskAppFrame *f)
         }
     }
     }
+    stamp->gpu=gpu;
     u16 *outi = a->skin_idx + dyn_skin_ni;
     const u16 *idx = refs ? (const u16 *)(refs+s->vertex_count) :
         (const u16 *)(base + h->index_offset) + s->index_first;
     /* All streams are bound at the submesh start; OSKM indices are local. */
     if (!idx_hit) memcpy(outi, idx, s->index_count * sizeof(*idx));
+    draw->vo=dyn_skin_nv;
+    draw->io=dyn_skin_ni;
+    draw->count=s->index_count;
+    draw->palette=gpu?pal:0;
+    draw->layout=gpu?(refs?1:2):0;
+    draw->alpha_test=!blended && (effect || (mat->flags & OSK_MAT_ALPHA_TEST) != 0);
+    draw->cutoff=(effect && !(mat->flags & OSK_MAT_ALPHA_TEST)) ? 0u : q.cutoff;
+    draw->effect=effect;
+    draw->colorize=colorize;
     dyn_skin_nv += s->vertex_count;
     dyn_skin_ni += s->index_count;
+    if (portrait && mat->shader_class==OSK_SHADER_SKIN && s->vertex_count>400 && c->tex &&
+        fabsf(outv[0][2])<24.f) preview_face95=true;
+    dyn_face_draws+=face; dyn_skin_tints+=skin; dyn_hair_draws+=hair;
+    return true;
+}
+
+static bool skin_submit105(DynArena *a,const DynChoice *c,DrawRun108 *run) {
+    const SkinDraw105 *draw=&skin_draw105[c-dyn_skin];
+    if (!draw->count) return false;
+    const OskDrawItem *d=c->d;
+    bool gpu=draw->palette!=0;
+    if (gpu) {
+        unsigned rows=3*draw->palette;
+        memcpy(C3D_FVUnifWritePtr(GPU_VERTEX_SHADER,screen.bones,rows),
+               skin_rows105+3*draw->bone,rows*sizeof *skin_rows105);
+    }
+    bool blended=d->pass==OSK_PASS_TRANSLUCENT || c->through;
     bool depth_test = !(c->through || c->no_ztest);
     bool depth_write = !blended && !c->no_zwrite;
-    bool alpha_test = !blended && (effect || (mat->flags & OSK_MAT_ALPHA_TEST) != 0);
-    unsigned cutoff = (effect && !(mat->flags & OSK_MAT_ALPHA_TEST)) ? 0u : q.cutoff;
-    dyn_set_state(blended, depth_test, depth_write, alpha_test, effect, cutoff, c);
-    C3D_BufInfo *buf = C3D_GetBufInfo();
-    BufInfo_Init(buf);
-    if (BufInfo_Add(buf, outv, sizeof(*outv), 1, 0) < 0) return false;
-    if (BufInfo_Add(buf, rgba, sizeof(*rgba), 1, 1) < 0) return false;
-    if (BufInfo_Add(buf, outuv, sizeof(*outuv), 1, 2) < 0) return false;
-    C3D_TexBind(0, &maps[c->tex].tex);
-    if (colorize) C3D_TexEnvScale(C3D_GetTexEnv(0),C3D_RGB,GPU_TEVSCALE_2);
-    C3D_DrawElements(GPU_TRIANGLES, s->index_count, C3D_UNSIGNED_SHORT, outi);
-    if (portrait && mat->shader_class==OSK_SHADER_SKIN && s->vertex_count>400 && c->tex &&
-        fabsf(outv[0][2]-f->view.cam_pos[2])<24.f) preview_face95=true;
-    if (colorize) C3D_TexEnvScale(C3D_GetTexEnv(0),C3D_RGB,GPU_TEVSCALE_1);
-    dyn_face_draws+=face; dyn_skin_tints+=skin; dyn_hair_draws+=hair;
+    unsigned state=depth_test | (depth_write<<1) | (blended<<2);
+    if (blended) state|=(unsigned)c->blend_src<<8 | (unsigned)c->blend_dst<<16;
+    else if (draw->alpha_test) state|=8u | (draw->effect<<4) | (draw->cutoff<<8);
+    if (run->state!=state) {
+        dyn_set_state(blended, depth_test, depth_write, draw->alpha_test, draw->effect, draw->cutoff, c);
+        run->state=state;
+    } else skipped_state108++;
+    if (run->buf && run->layout==draw->layout) {
+        advance108(run,draw->vo,draw->layout==2?4:3);
+    } else {
+        run->buf=NULL;
+        C3D_BufInfo *buf = C3D_GetBufInfo();
+        BufInfo_Init(buf);
+        skin_layout96(draw->layout);
+        if (BufInfo_Add(buf, a->skin_v+draw->vo, sizeof *a->skin_v, gpu?2:1, gpu?0x30:0) < 0) return false;
+        if (BufInfo_Add(buf, a->skin_rgba+draw->vo, sizeof *a->skin_rgba, 1, 1) < 0) return false;
+        if (BufInfo_Add(buf, a->skin_uv+draw->vo, sizeof *a->skin_uv, 1, 2) < 0) return false;
+        if (draw->layout==2 && BufInfo_Add(buf,a->extra+draw->vo,4,1,4)<0) return false;
+        run->buf=buf;
+        run->first=draw->vo;
+        run->layout=draw->layout;
+    }
+    if (run->tex!=c->tex) {
+        if (omit107!=NO_TEXTURE107) C3D_TexBind(0, &maps[c->tex].tex);
+        run->tex=c->tex;
+    } else skipped_tex108++;
+    if (run->colorize!=draw->colorize) {
+        C3D_TexEnvScale(C3D_GetTexEnv(0),C3D_RGB,draw->colorize?GPU_TEVSCALE_2:GPU_TEVSCALE_1);
+        run->colorize=draw->colorize;
+    }
+    C3D_DrawElements(GPU_TRIANGLES, draw->count, C3D_UNSIGNED_SHORT, a->skin_idx+draw->io);
+    extern const f32 *ctr_child_world108;
+    if (ctr_child_world108 && d->world==ctr_child_world108) {
+        static unsigned parts108;
+        if (parts108++<24) OSK_LOGI("CTR108 child submitted sub %u indices %u tex %u",d->submesh,draw->count,c->tex);
+    }
     dyn_calls++;
     dyn_skin_parts++;
     dyn_body_parts += dyn_player(d);
@@ -798,7 +1097,7 @@ static bool dyn_ribbon_item(DynArena *a, const DynChoice *c, const OskAppFrame *
     BufInfo_Init(buf);
     if (BufInfo_Add(buf, outv, sizeof(RwVertex), 2, 0x10) < 0) return false;
     if (BufInfo_Add(buf, outuv, 2 * sizeof(float), 1, 2) < 0) return false;
-    C3D_TexBind(0, &maps[c->tex].tex);
+    if (omit107!=NO_TEXTURE107) C3D_TexBind(0, &maps[c->tex].tex);
     C3D_DrawElements(GPU_TRIANGLES, pd->nidx, C3D_UNSIGNED_SHORT, outi);
     dyn_calls++;
     dyn_fx_parts++;
@@ -810,7 +1109,7 @@ static bool dyn_fx_item(DynArena *a, const DynChoice *c, const OskAppFrame *f) {
     const u8 *base = (const void *)(uintptr_t)d->mesh;
     const OskMeshHeader *h = (const OskMeshHeader *)base;
     if (osk_synth_kind(h) == OSK_SYNTH_RIBBON && d->particles)
-        return dyn_ribbon_item(a, c, f);
+        return omit107!=NO_PARTICLES107 && dyn_ribbon_item(a, c, f);
     const OskSubmesh *s = (const OskSubmesh *)(base + h->submesh_offset) + d->submesh;
     const OskMaterial *mat = (const OskMaterial *)(base + h->material_offset) + s->material;
     if (dyn_fx_nv + s->vertex_count > DYN_FX_NV || dyn_fx_ni + s->index_count > DYN_FX_NI) return false;
@@ -828,15 +1127,55 @@ static bool dyn_fx_item(DynArena *a, const DynChoice *c, const OskAppFrame *f) {
     if (!q.effect) for (int k=0;k<3;k++)
         sun[k]=(w[k]*f->view.sun_dir[0]+w[k+4]*f->view.sun_dir[1]+w[k+8]*f->view.sun_dir[2])/127.f;
     float (*outuv)[2] = a->fx_uv + dyn_fx_nv;
-    for (u32 j = 0; j < s->vertex_count; j++, src += h->vertex_stride) {
-        const s16 *q0 = (const s16 *)src;
-        float p[3] = {q0[0] * h->pos_scale[0] + h->pos_bias[0],
-                      q0[1] * h->pos_scale[1] + h->pos_bias[1],
-                      q0[2] * h->pos_scale[2] + h->pos_bias[2]};
+    FxStamp96 *st=&fx_stamps96[dyn_bank][fx_slot96];
+    C3D_Tex *ramp=ma96.ready && q.pal_color && !q.pal_alpha && !falloff_on && !q.lit_inf &&
+        s->vertex_count>=128 && !(q.touched&(1u<<OSK_MATANIM_EMISSIVE_MULT))?maestro_ramp96(&q):NULL;
+    if (walk_unlocked96 && screen.submitted==30) {
+        unsigned different=0;
+        for (unsigned j=1;j<s->vertex_count;j++) for (unsigned k=0;k<4;k++)
+            if (src[16+k]!=src[j*h->vertex_stride+16+k]) different|=1u<<k;
+        OSK_LOGI("CTR96 material verts %u pal %d/%d lit %.2f fall %d varying %u color %u %u %u %u em %.3f mult %.3f alpha %.3f tracks %lu",
+                 (unsigned)s->vertex_count,q.pal_color,q.pal_alpha,q.lit_inf,falloff_on,different,
+                 src[16],src[17],src[18],src[19],q.s.emissive[0],q.emult,q.s.alpha,(unsigned long)q.touched);
+    }
+    bool stable=!osk_synth_kind(h);
+    bool geometry=stable && fx_slot96<fx_slots96[dyn_bank] && st->mesh==d->mesh &&
+        st->sub==d->submesh && st->vo==dyn_fx_nv && st->io==dyn_fx_ni;
+    bool position=geometry && !memcmp(st->world,w,sizeof st->world);
+    bool uv=geometry && !memcmp(st->material.uv_scale,q.s.uv_scale,sizeof q.s.uv_scale) &&
+        !memcmp(st->material.uv_offset,q.s.uv_offset,sizeof q.s.uv_offset);
+    bool reuse=position && !st->ramp && !ramp && !falloff_on && !q.lit_inf && !q.pal && !memcmp(st->tint,d->tint,4) &&
+        !memcmp(&st->material,&q.s,sizeof q.s);
+    if (ramp && position && uv && st->ramp) reuse=true;
+    if (reuse && !q.effect) for (unsigned k=0;k<3;k++)
+        if (fabsf(st->sun[k]-sun[k])>.005f/127.f) reuse=false;
+    fx_slot96++;
+    fx_total96+=s->vertex_count;
+    if (!q.effect) fx_lit96+=s->vertex_count;
+    else if (q.pal) fx_palette96+=s->vertex_count;
+    else if (q.lit_inf || falloff_on) fx_view96+=s->vertex_count;
+    else fx_simple96+=s->vertex_count;
+    if (reuse) fx_reuse96+=s->vertex_count;
+    else {
+        st->mesh=stable?d->mesh:0;
+        st->sub=d->submesh; st->vo=dyn_fx_nv; st->io=dyn_fx_ni;
+        memcpy(st->world,w,sizeof st->world);
+        memcpy(st->tint,d->tint,4);
+        st->material=q.s;
+        st->ramp=ramp!=NULL;
+        if (!q.effect) memcpy(st->sun,sun,sizeof sun);
+    }
+    for (u32 j = 0; !reuse && j < s->vertex_count; j++, src += h->vertex_stride) {
         RwVertex *v = outv + j;
-        for (int k = 0; k < 3; k++) {
-            const float *r = w + 4 * k;
-            v->xyz[k] = r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3];
+        if (!position) {
+            const s16 *q0 = (const s16 *)src;
+            float p[3] = {q0[0] * h->pos_scale[0] + h->pos_bias[0],
+                          q0[1] * h->pos_scale[1] + h->pos_bias[1],
+                          q0[2] * h->pos_scale[2] + h->pos_bias[2]};
+            for (int k = 0; k < 3; k++) {
+                const float *r = w + 4 * k;
+                v->xyz[k] = r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3];
+            }
         }
         float fade = 1.f;
         if (falloff_on) {
@@ -847,18 +1186,23 @@ static bool dyn_fx_item(DynArena *a, const DynChoice *c, const OskAppFrame *f) {
             fade = dyn_fx_falloff(&q, nw, v->xyz, f->view.cam_pos);
         }
         float out[4];
-        if (q.effect) dyn_fx_shade(&q, v->xyz, src + 16, d->tint, fade, out);
+        if (ramp) {
+            out[0]=src[16]/255.f; out[1]=1.f; out[2]=0.f; out[3]=src[19]/255.f;
+        } else if (q.effect) dyn_fx_shade(&q, v->xyz, src + 16, d->tint, fade, out);
         else {
             /* Lit candle and brazier shapes use lighting-shader controllers,
                not the effect shader's palette semantics. */
             const s8 *n=(const s8 *)(src+8);
             float dot=n[0]*sun[0]+n[1]*sun[1]+n[2]*sun[2];
-            float light=sqrtf(.38f+.52f*fminf(1.f,fmaxf(0.f,dot)));
-            for (int k=0;k<3;k++)
-                out[k]=fminf(1.f,src[16+k]*(light+q.er[k])/255.f);
+            float light=sqrtf(.38f+.52f*(dot>0.f?(dot<1.f?dot:1.f):0.f));
+            for (int k=0;k<3;k++) {
+                float value=src[16+k]*(light+q.er[k])*(1.f/255.f);
+                out[k]=value<1.f?value:1.f;
+            }
             out[3]=q.s.alpha*((mat->flags&OSK_MAT_VERTEX_ALPHA)?src[19]/255.f:1.f);
         }
         for (int k = 0; k < 4; k++) v->rgba[k] = out[k];
+        if (uv) continue;
         for (int k = 0; k < 2; k++) {
             float t = model_uv(((const u16 *)src)[6 + k]) * (k ? sy : sx) + q.s.uv_offset[k];
             outuv[j][k] = t;
@@ -868,7 +1212,7 @@ static bool dyn_fx_item(DynArena *a, const DynChoice *c, const OskAppFrame *f) {
     u16 *outi = a->fx_idx + dyn_fx_ni;
     const u16 *idx = (const u16 *)(base + h->index_offset) + s->index_first;
     /* Local indices relative to s->vertex_first; outv is the submesh base. */
-    memcpy(outi, idx, s->index_count * sizeof(*idx));
+    if (!geometry) memcpy(outi, idx, s->index_count * sizeof(*idx));
     dyn_fx_nv += s->vertex_count;
     dyn_fx_ni += s->index_count;
     bool depth_test = !(c->through || c->no_ztest);
@@ -880,8 +1224,14 @@ static bool dyn_fx_item(DynArena *a, const DynChoice *c, const OskAppFrame *f) {
     BufInfo_Init(buf);
     if (BufInfo_Add(buf, outv, sizeof(RwVertex), 2, 0x10) < 0) return false;
     if (BufInfo_Add(buf, outuv, 2 * sizeof(float), 1, 2) < 0) return false;
-    C3D_TexBind(0, &maps[c->tex].tex);
+    if (omit107!=NO_TEXTURE107) C3D_TexBind(0, &maps[c->tex].tex);
+    if (ramp) maestro_begin96(ramp,&q,d->tint);
     C3D_DrawElements(GPU_TRIANGLES, s->index_count, C3D_UNSIGNED_SHORT, outi);
+    if (ramp) {
+        maestro_end96();
+        ma96.vertices+=s->vertex_count;
+        ma96.draws++;
+    }
     dyn_calls++;
     dyn_fx_parts++;
     dyn_animated_fx += q.touched != 0;
@@ -975,7 +1325,7 @@ static void dyn_ptc_submit(DynArena *a, const DynChoice *c, unsigned first, bool
     BufInfo_Init(buf);
     if (BufInfo_Add(buf, a->ptc_v + first, sizeof(RwVertex), 2, 0x10) < 0) return;
     if (BufInfo_Add(buf, a->ptc_uv + first, 2 * sizeof(float), 1, 2) < 0) return;
-    C3D_TexBind(0, fx95_texture(c->tex));
+    if (omit107!=NO_TEXTURE107) C3D_TexBind(0, fx95_texture(c->tex));
     C3D_DrawElements(GPU_TRIANGLES, (dyn_ptc_v - first) / 4 * 6, C3D_UNSIGNED_SHORT, a->ptc_idx);
     dyn_calls++;
 }
@@ -985,6 +1335,7 @@ static bool dyn_ptc_reads_alpha(const DynChoice *c) {
 }
 
 static void dyn_ptc_pass(DynArena *a, const OskAppFrame *f, bool through, unsigned *remaining) {
+    if (omit107==NO_PARTICLES107) return;
     /* Even an RGB no-op normally replaces framebuffer alpha. Keep those
      * writes if any remaining blended draw could read destination alpha. */
     bool keep_alpha = false;
@@ -1018,33 +1369,46 @@ static void dyn_ptc_pass(DynArena *a, const OskAppFrame *f, bool through, unsign
  * translucent=true : alpha-blended skinned/effect meshes, all particles and
  * trails, then depth-independent through-items on top. */
 static struct {
-    u64 prepare,skin,effects,flush;
+    u64 prepare,skin,effects,flush,stage,wait;
     unsigned player,others,sprites,skin_v,fx_v,draws;
 } dyn_cost93;
-static void dyn_draw(const OskAppFrame *f, bool translucent) {
+static void skin_stage105(const OskAppFrame *f) {
     if (!dyn_ready) return;
-    DynArena *a;
-    if (!dyn_frame_active) {
-        if (translucent) return;
-        dyn_bank ^= 1;
-        skin_slot=0;
-        skin_dirty_v=skin_dirty_i=skin_dirty_rgba=0;
-        a = dyn_arena[dyn_bank];
-        dyn_skin_nv = dyn_skin_ni = dyn_fx_nv = dyn_fx_ni = dyn_ptc_v = 0;
-        dyn_frame_active = true;
-    } else {
-        a = dyn_arena[dyn_bank];
+    u64 start=svcGetSystemTick();
+    dyn_bank ^= 1;
+    fx_slot96=extra_end96=skin_slot=skin_gpu_bones=0;
+    skin_dirty_v=skin_dirty_i=skin_dirty_rgba=0;
+    dyn_skin_nv=dyn_skin_ni=dyn_fx_nv=dyn_fx_ni=dyn_ptc_v=0;
+    skin_plan_frame96(f);
+    /* Preserve the original order for the palette budget and cache stamps. */
+    for (unsigned pass=0;pass<2;pass++) for (unsigned i=0;i<dyn_skin_count;i++) {
+        const DynChoice *c=dyn_skin+i;
+        if ((c->d->pass==OSK_PASS_TRANSLUCENT || c->through)==pass)
+            dyn_skin_item(dyn_arena[dyn_bank],c,f);
     }
+    u64 ticks=svcGetSystemTick()-start;
+    dyn_cost93.stage+=ticks;
+    dyn_cost93.skin+=ticks;
+}
+static void dyn_draw(const OskAppFrame *f, bool translucent,const C3D_Mtx *relative,const C3D_Mtx *world) {
+    if (!dyn_ready) return;
+    DynArena *a=dyn_arena[dyn_bank];
     u64 start93=svcGetSystemTick(),split93;
+    /* Keep both CPU and GPU skinning close to zero before PICA rounds XYZ.
+       Non-skinned effects still use world coordinates. */
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,screen.matrix,relative);
+    DrawRun108 run={.tex=~0u,.state=~0u};
     if (!translucent) {
-        skin_plan_frame96(f);
         world_layout96(true);
         unsigned skin0 = dyn_skin_parts, fx0 = dyn_fx_parts;
         for (unsigned i = 0; i < dyn_skin_count && dyn_skin_parts - skin0 < DYN_SKIN_PARTS; i++) {
             const OskDrawItem *d = dyn_skin[i].d;
             if (d->pass == OSK_PASS_TRANSLUCENT || dyn_skin[i].through) continue;
-            dyn_skin_item(a, &dyn_skin[i], f);
+            skin_submit105(a, &dyn_skin[i],&run);
         }
+        if (run.colorize) C3D_TexEnvScale(C3D_GetTexEnv(0),C3D_RGB,GPU_TEVSCALE_1);
+        skin_layout96(false);
+        C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,screen.matrix,world);
         world_layout96(false);
         split93=svcGetSystemTick();
         for (unsigned i = 0; i < dyn_fx_count && dyn_fx_parts - fx0 < DYN_FX_PARTS; i++) {
@@ -1057,8 +1421,11 @@ static void dyn_draw(const OskAppFrame *f, bool translucent) {
         for (unsigned i = 0; i < dyn_skin_count; i++) {
             const OskDrawItem *d = dyn_skin[i].d;
             if (d->pass == OSK_PASS_TRANSLUCENT || dyn_skin[i].through)
-                dyn_skin_item(a, &dyn_skin[i], f);
+                skin_submit105(a, &dyn_skin[i],&run);
         }
+        if (run.colorize) C3D_TexEnvScale(C3D_GetTexEnv(0),C3D_RGB,GPU_TEVSCALE_1);
+        skin_layout96(false);
+        C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,screen.matrix,world);
         world_layout96(false);
         split93=svcGetSystemTick();
         /* dyn_fx/dyn_ptc hold opaque + translucent entries sorted near first;
@@ -1078,12 +1445,15 @@ static void dyn_draw(const OskAppFrame *f, bool translucent) {
     u64 end93=svcGetSystemTick();
     dyn_cost93.skin+=split93-start93;
     dyn_cost93.effects+=end93-split93;
+    if (walk_unlocked96) walk_fx_ticks96+=end93-split93;
     if (translucent) {
         /* The only early FrameSplit is before both dynamic passes. Flush each
            written stream once before FrameEnd, not three IPC calls per part. */
 #define DYN_FLUSH(field,n) do { if (n) GSPGPU_FlushDataCache(a->field,(n)*sizeof a->field[0]); } while (0)
         skin_slots[dyn_bank]=skin_slot;
+        fx_slots96[dyn_bank]=fx_slot96;
         DYN_FLUSH(skin_v,dyn_skin_nv);
+        DYN_FLUSH(extra,extra_end96);
         if (skin_dirty_rgba) GSPGPU_FlushDataCache(a->skin_rgba+skin_first_rgba,
             (skin_dirty_rgba-skin_first_rgba)*sizeof a->skin_rgba[0]);
         if (skin_dirty_v) GSPGPU_FlushDataCache(a->skin_uv+skin_first_v,
@@ -1100,7 +1470,8 @@ static void dyn_draw(const OskAppFrame *f, bool translucent) {
         dyn_cost93.skin_v+=dyn_skin_nv;
         dyn_cost93.fx_v+=dyn_fx_nv;
         dyn_skin_total = dyn_skin_nv; dyn_fx_total = dyn_fx_nv; dyn_ptc_total = dyn_ptc_v;
-        dyn_frame_active = false;
+        float usage=C3D_GetCmdBufUsage();
+        if (usage>skin_cmd_peak) skin_cmd_peak=usage;
     }
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
     C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_ALL);

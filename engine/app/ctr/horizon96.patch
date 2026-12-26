@@ -1,0 +1,12 @@
+--- app.c
++++ app.c
+@@ -14623,4 +14623,9 @@
+     if (cfg->occlusion_lod_px >= 0.0f) wc.occlusion_lod_px = cfg->occlusion_lod_px;
++    /* CTR draws its own horizon. Streaming the unused BTO/BTR and tree
++     * blocks, plus a second ring of full models, starves the visible 3x3. */
++    wc.lod_enabled = 0;
++    wc.tree_lod_enabled = 0;
++    wc.preload_halo = 0;
+     OSK_LOGI("app: object LOD switch cells %.1f %.1f %.1f, radius %.1f", (double)wc.lod_switch_cells[0],
+              (double)wc.lod_switch_cells[1], (double)wc.lod_switch_cells[2], (double)wc.lod_radius_cells);
+     if ((r = osk_world_init(&wc)) != OSK_OK) { OSK_LOGE("app: world init failed (%d)", (int)r); return r; }

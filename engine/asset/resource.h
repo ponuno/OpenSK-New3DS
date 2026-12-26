@@ -193,6 +193,10 @@ OskResult osk_res_init(const OskResConfig *cfg);
 void osk_res_shutdown(void);
 
 OskResMesh osk_res_mesh_acquire(u64 key, f32 priority);
+#ifdef OSK_CTR
+OskResMesh osk_res_actor_mesh_acquire(u64 key);
+void osk_res_actor_extra_mb(int enabled);
+#endif
 OskResTexture osk_res_texture_acquire(u64 key, f32 priority);
 OskResTerrain osk_res_terrain_acquire(u64 key, f32 priority);
 void osk_res_release(OskResHandle h);

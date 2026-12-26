@@ -98,5 +98,8 @@ def bake(archive):
     print(len(records),'material pages')
 
 if __name__=='__main__':
+    if len(sys.argv)>2:
+        root=Path(sys.argv[2])
+        root.mkdir(parents=True,exist_ok=True)
     archive=Archive(sys.argv[1])
     bake(archive)

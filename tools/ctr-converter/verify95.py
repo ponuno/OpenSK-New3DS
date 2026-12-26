@@ -1,15 +1,53 @@
 """Verify an exported folder independently of the source installation."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sys
 
 
+# Disk I/O and SHA-256 overlap well across a few independent files. More
+# workers only add seeks and contention; hash big files first to balance tails.
+WORKERS = min(8, os.cpu_count() or 1)
+CHUNK = 4*1024*1024
+
+
 def sha(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def sha_many(paths):
+    paths = list(paths)
+    if not paths:
+        return []
+    if len(paths) == 1 or WORKERS <= 1:
+        return [sha(path) for path in paths]
+    order = sorted(range(len(paths)),
+                   key=lambda i: paths[i].stat().st_size, reverse=True)
+    result = [None]*len(paths)
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        for i, value in zip(order, pool.map(lambda i: sha(paths[i]), order)):
+            result[i] = value
+    return result
+
+
+def copy_sha(src, dst):
+    """Copy one file and hash the copied bytes in a single read pass."""
+    digest = hashlib.sha256()
+    buffer = bytearray(CHUNK)
+    view = memoryview(buffer)
+    with src.open("rb", buffering=CHUNK) as source, dst.open("wb", buffering=CHUNK) as target:
+        while True:
+            count = source.readinto(buffer)
+            if not count:
+                break
+            digest.update(view[:count])
+            target.write(view[:count])
+    return digest.hexdigest()
 
 
 def write(path, text):
@@ -38,12 +76,20 @@ def verify(out, expected=None):
     folder = (out/"OpenSK58").absolute()
     if folder.resolve() != folder:
         raise ValueError("Linked output folder")
-    for i, (name, digest) in enumerate(manifest.items(), 1):
-        print(f"[{i}/{len(manifest)}] SHA-256: {name}", flush=True)
+    rows = []
+    for name, digest in manifest.items():
         path = folder/name
         if path.resolve() != path or not path.is_file():
-            errors.append("Missing or linked: " + name)
-        elif sha(path) != digest:
+            rows.append((name, digest, "Missing or linked: " + name))
+        else:
+            rows.append((name, digest, None))
+    hashes = dict(zip((name for name, _, error in rows if error is None),
+                      sha_many(folder/name for name, _, error in rows if error is None)))
+    for i, (name, digest, error) in enumerate(rows, 1):
+        print(f"[{i}/{len(manifest)}] SHA-256: {name}", flush=True)
+        if error is not None:
+            errors.append(error)
+        elif hashes[name] != digest:
             errors.append("SHA-256 mismatch: " + name)
     if errors:
         raise ValueError("\n".join(errors))

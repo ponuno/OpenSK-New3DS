@@ -57,6 +57,8 @@ static struct {
     char sub_speaker[OSK_NAME_LEN];
     char sub_text[512];
     f32 sub_left;
+    u32 sub_owner;
+    int sub_scene;
     struct { u32 speaker; f32 seconds; } said[8]; /* T-CHARS3: scene lines spoken since the last drain (head tracking) */
     u32 said_n;
     OskDialogueStats st;
@@ -417,6 +419,10 @@ static void voice_pos(u32 ref, f32 up, f32 pos[3]) {
     speaker_pos(ref, pos);
     pos[2] += up;
 }
+#ifdef OSK_CTR
+u32 ctr_child_ref108;
+const f32 *ctr_child_world108;
+#endif
 /* A voice is started where its speaker stands; from then on it has to go with them. Left behind, somebody who speaks while
  * walking, or on a moving cart beside the player, was heard from where the line had begun. */
 static void voice_follow(OskVoice v, u32 speaker, f32 up) {
@@ -499,6 +505,12 @@ static OskVoice play_voice(u32 info, u32 number, u32 speaker, u64 *key_out, int 
     p.reverb_send_enc = 20 + 1;
     own_model(info, &p);
     voice_pos(speaker, 110.f, p.pos);
+#ifdef OSK_CTR
+    if (strstr(path, "malechild/")) {
+        ctr_child_ref108 = speaker;
+        OSK_LOGI("CTR108 child speaker %08x", (unsigned)speaker);
+    }
+#endif
     OskVoice v = osk_audio_play(key, &p);
     voice_follow(v, speaker, 110.f);
     if (v) D.st.voiced_lines++;
@@ -561,6 +573,9 @@ static OskVoice shout_say(int k, u32 speaker, u32 shout) {
     voice_follow(v, speaker, 110.f);
     if (v) D.st.voiced_lines++;
     else D.st.voice_missing++;
+#ifdef OSK_CTR
+    osk_audio_trace108("shout", v);
+#endif
     static u64 missed[8]; /* a missing one once (a dragon shouts every few seconds: 87 lines a fight) */
     int seen = 0;
     if (!v) {
@@ -574,7 +589,8 @@ static OskVoice shout_say(int k, u32 speaker, u32 shout) {
 }
 int osk_dialogue_shout_begin(u32 speaker, u32 shout) {
     if (!D.ok || !speaker) return 0;
-    if (!shout || !shout_line(OSK_SHOUT_BEGIN, speaker, shout)) shout = known_shout(speaker);
+    if (!shout || (!shout_line(OSK_SHOUT_BEGIN_LONG, speaker, shout) &&
+                   !shout_line(OSK_SHOUT_BEGIN, speaker, shout))) shout = known_shout(speaker);
     if (!shout) return 0;
     u32 at = 0;
     for (u32 i = 0; i < OSK_ARRAY_COUNT(D.shouting); i++) {
@@ -582,7 +598,10 @@ int osk_dialogue_shout_begin(u32 speaker, u32 shout) {
         if (!D.shouting[i].speaker || D.shouting[i].left < D.shouting[at].left) at = i;
     }
     D.shouting[at].speaker = speaker, D.shouting[at].shout = shout, D.shouting[at].left = OSK_SHOUT_RELEASE_S, D.shouting[at].out = 0;
-    return shout_say(OSK_SHOUT_BEGIN, speaker, shout) != 0;
+    /* Animation-driven dragon shouts use the full two-part performance.
+     * Several short VoicePowers clips in Alduin's bank are 700 ms of silence.
+     * Player word-count selection goes through osk_dialogue_shout_say. */
+    return shout_say(OSK_SHOUT_BEGIN_LONG, speaker, shout) != 0;
 }
 int osk_dialogue_shout_release(u32 speaker) {
     if (!D.ok || !speaker) return 0;
@@ -594,7 +613,7 @@ int osk_dialogue_shout_release(u32 speaker) {
     } else {
         shout = known_shout(speaker); /* let out with no beginning heard (out of reach then) */
     }
-    return shout && shout_say(OSK_SHOUT_RELEASE, speaker, shout) != 0;
+    return shout && shout_say(OSK_SHOUT_RELEASE_LONG, speaker, shout) != 0;
 }
 int osk_dialogue_shout_say(u32 speaker, u32 shout, int topic) {
     if (!D.ok || !speaker || !shout || topic < OSK_SHOUT_BEGIN || topic > OSK_SHOUT_RELEASE_LONG) return 0;
@@ -623,9 +642,16 @@ static void speech_say(struct Speech *s) {
     s->left = response_seconds(s->info, r, s->speaker, NULL, 1);
     s->wait = 0.f;
     s->started = 0;
-    if (s->scene) {
+    /* A greeting may fill a gap, but never interrupt a scripted line. */
+    if (s->scene
+#ifdef OSK_CTR
+        || D.sub_left<=0 || !D.sub_scene
+#endif
+    ) {
         subst(s->info, s->speaker, osk_quest_strd(D.qs, r->text), D.sub_text, sizeof D.sub_text);
         snprintf(D.sub_speaker, sizeof D.sub_speaker, "%s", osk_quest_ref_name(D.qs, s->speaker));
+        D.sub_owner = s->speaker;
+        D.sub_scene = s->scene;
         D.sub_left = s->left;
     }
     s->voice = D.state != ST_IDLE ? 0
@@ -658,7 +684,7 @@ static void speech_update(f32 dt) {
             const f32 clip = osk_audio_clip_duration_cached(osk_dialogue_voice_key(s->info, s->r[s->i].number, s->speaker, NULL, 0));
             if (clip > 0.f) {
                 s->left = clip + D.cfg.voice_pad_seconds;
-                if (s->scene) D.sub_left = s->left;
+                if (D.sub_owner == s->speaker) D.sub_left = s->left;
                 osk_trace("voice", "%08X info %08X response %u clip %.2fs", (unsigned)s->speaker, (unsigned)s->info, s->i, (double)clip);
             } else osk_fid_note("fallback", "dialogue.line_text_estimate");
         }
@@ -1154,7 +1180,7 @@ void osk_dialogue_skip(void) {
 void osk_dialogue_update(f32 dt, const OskDialogueInput *in) {
     if (D.sub_left > 0) {
         D.sub_left -= dt;
-        if (D.sub_left <= 0) { D.sub_text[0] = 0; D.sub_speaker[0] = 0; }
+        if (D.sub_left <= 0) { D.sub_text[0] = 0; D.sub_speaker[0] = 0; D.sub_owner = 0; }
     }
     speech_update(dt);
     shouts_update(dt);
@@ -1249,6 +1275,8 @@ static f32 scene_line_hook(void *user, u32 speaker, u32 topic, u32 info) {
         if (iflags & OSK_INFO_F_FORCE_SUBTITLE) { /* Force Subtitle: shown however far the speaker is */
             subst(info, speaker, osk_quest_strd(D.qs, r[0].text), D.sub_text, sizeof D.sub_text);
             snprintf(D.sub_speaker, sizeof D.sub_speaker, "%s", osk_quest_ref_name(D.qs, speaker));
+            D.sub_owner = 0;
+            D.sub_scene = 1;
             D.sub_left = total;
         }
         return total;

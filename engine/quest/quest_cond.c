@@ -461,8 +461,8 @@ int osk_q_los(OskQuestSys *qs, u32 from, u32 to) { /* `from` sees `to`: the game
     return same_space(qs, from, to, a, NULL, b) && dist3(a, b) < 3000.f;
 }
 static const AiActor *ai_of(const OskQuestSys *qs, u32 ref) {
-    for (u32 i = 0; ref && i < OSK_Q_AI_MAX; i++) if (qs->ai_ref[i] == ref) return &qs->ai[i];
-    return NULL;
+    const int slot = ai_slot_of(qs, ref);
+    return slot >= 0 ? &qs->ai[slot] : NULL;
 }
 static int ask(OskQuestSys *qs, int what, u32 ref, u32 a, u32 b, const char *s, f32 *v) {
     return qs->cb.query && qs->cb.query(qs->cb.user, what, ref, a, b, s, v);

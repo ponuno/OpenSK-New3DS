@@ -13,3 +13,5 @@ typedef struct Hud95 {
     char note[256], message[256];
 } Hud95;
 const Hud95 *ctr95_hud(void);
+struct OskQuestTarget;
+u32 ctr95_radar_targets(const struct OskQuestTarget **out);

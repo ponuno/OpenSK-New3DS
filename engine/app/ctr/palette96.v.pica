@@ -1,0 +1,18 @@
+; The first two uniforms match surface.v.pica. The active MVP stays bound.
+.fvec projection[4]
+.fvec palette
+.out outpos position
+.out outclr color
+.out outuv texcoord0
+.out ramp texcoord1
+.proc main
+    dph outpos.x, v0, projection[0]
+    dph outpos.y, v0, projection[1]
+    dph outpos.z, v0, projection[2]
+    dph outpos.w, v0, projection[3]
+    mul r0, palette, v1
+    add ramp.xy, palette.zz, r0.xy
+    mov outclr, r0
+    mov outuv, v2
+    end
+.end

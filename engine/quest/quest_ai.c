@@ -417,16 +417,6 @@ static int cell_entry(const OskQuestSys *qs, u32 cell, Spot *s) {
 }
 
 /* ---------------------------------------------------------------- tracking */
-static inline int ai_slot_of(const OskQuestSys *qs, u32 ref) {
-    if (!ref) return -1;
-    u32 h = (ref * 2654435761u) >> 24;
-    for (u32 step = 0; step < 256u; step++) {
-        u8 v = qs->ai_hash[(h + step) & 255u];
-        if (!v) return -1;
-        if (qs->ai_ref[v - 1u] == ref) return (int)(v - 1u);
-    }
-    return -1;
-}
 static void ai_hash_rebuild(OskQuestSys *qs) {
     memset(qs->ai_hash, 0, sizeof qs->ai_hash);
     for (u32 i = 0; i < OSK_Q_AI_MAX; i++) {
@@ -3190,6 +3180,16 @@ static int scan_want_add(u32 ref) {
     return 1;
 }
 
+static int scan_wanted(u32 ref) {
+    /* A full seen table can fail to record a wanted ref. Only then
+     * fall back to searching the ordered list. */
+    const u32 seen = scan_seen_slot(ref);
+    if (seen < SCAN_SEEN_CAP)
+        return s_scan.seen_ref[seen] == ref && s_scan.seen_st[seen] == SCAN_ST_WANT;
+    for (u32 k = 0; k < s_scan.nwant; k++) if (s_scan.want[k] == ref) return 1;
+    return 0;
+}
+
 /* Returns 1 if actor is valid & eligible (caches result in s_scan.seen_st to skip repeat REFL walks). */
 static int scan_actor_valid(OskQuestSys *qs, u32 ref) {
     const u8 st = scan_seen_get(ref);
@@ -3364,9 +3364,7 @@ static void scan_step(OskQuestSys *qs) {
     for (u32 i = 0; i < OSK_Q_AI_MAX; i++) {
         AiActor *a = &qs->ai[i];
         if (!a->ref) continue;
-        int keep = 0;
-        for (u32 k = 0; k < s_scan.nwant && !keep; k++) keep = s_scan.want[k] == a->ref;
-        if (keep) continue;
+        if (scan_wanted(a->ref)) continue;
         if (a->pkg && !a->done) send_pkg_event(qs, a, qs->n_onpackageend, a->pkg);
         dismount(qs, a);
         if (a->src == AI_SRC_NPC || a->src == AI_SRC_NONE) back_to_schedule(qs, a->ref);
@@ -6932,6 +6930,16 @@ void osk_q_combat_over(OskQuestSys *qs, u32 actor) {
         ct = osk_q_kv(qs, KV_COMBAT, qs->ai[i].ref, 0, 0);
         if (ct && *ct == actor) osk_quest_actor_combat_state(qs, qs->ai[i].ref, 0, 0);
     }
+    if (!osk_q_ref_dead(qs, actor)) return;
+    /* Dead: nobody fights it any more, whoever is far off or put away included (a soul Alduin had thrown out of the loaded cells
+     * kept MQ305's last scene waiting for its fight to end). */
+    for (int guard = 0; guard < 64; guard++) {
+        u32 who = 0;
+        for (u32 i = 0; i < qs->kv_cap && !who; i++)
+            if (qs->kv[i].kind == KV_COMBAT && !qs->kv[i].b && qs->kv[i].val == actor && qs->kv[i].a != actor) who = qs->kv[i].a;
+        if (!who) return;
+        osk_quest_actor_combat_state(qs, who, 0, 0);
+    }
 }
 /* Whom scripts set `actor` on besides the one it fights now (KV_COMBAT, slots 1..): StartCombat adds an enemy, it does not
  * take the last one back. CWFinale's Rikke is set on the player, then on Ulfric, then on Galmar, and must fight all three. */
@@ -8178,6 +8186,10 @@ void osk_q_ai_after_load(OskQuestSys *qs) {
             KvSlot *k = &qs->kv[i];
             if (k->kind == KV_COMBAT && !k->b && k->val == OSK_PLAYER_REF && osk_quest_actor_hostile_by_nature(qs, k->a, 0)) k->val = 0;
         }
+    for (u32 i = 0; i < qs->kv_cap; i++) { /* and nobody fights the dead (saves from before 1.1.2) */
+        KvSlot *k = &qs->kv[i];
+        if (k->kind == KV_COMBAT && !k->b && k->val && k->val != OSK_PLAYER_REF && osk_q_ref_dead(qs, k->val)) k->val = 0;
+    }
     player_ai_track(qs);
     if (qs->cfg.hooks.player_controls) /* what the loaded game locks, not what the one before it did; the camera stays */
         qs->cfg.hooks.player_controls(qs->cfg.hooks.user, qs->player_controls, qs->player_ai_driven, 0);

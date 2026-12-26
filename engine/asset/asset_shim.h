@@ -50,6 +50,11 @@ u64 oskshim_alloc_count(void);      /* number of oskshim_alloc + oskshim_heap_al
  * First-fit, 16-byte aligned, coalescing. Not thread-safe (main thread only). ---- */
 typedef struct OskShimHeap OskShimHeap;
 OskShimHeap *oskshim_heap_create(void *mem, size_t size);
+#ifdef OSK_CTR
+void oskshim_heap_allow_growth(OskShimHeap *h, size_t extra);
+void oskshim_heap_release_growth(OskShimHeap *h);
+size_t oskshim_heap_growth(const OskShimHeap *h);
+#endif
 void *oskshim_heap_alloc(OskShimHeap *h, size_t size);
 void oskshim_heap_free(OskShimHeap *h, void *p);
 size_t oskshim_heap_used(const OskShimHeap *h);

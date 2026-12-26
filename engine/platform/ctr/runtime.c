@@ -61,7 +61,7 @@ static void run(void *arg) {
     if (t->detached) free(t);
     threadExit(rc);
 }
-static OskThread *start(OskThreadFn fn,void *arg,int priority,u32 stack,bool detached,bool io) {
+static OskThread *start(OskThreadFn fn,void *arg,int priority,u32 stack,bool detached,int core) {
     OskThread *t=calloc(1,sizeof *t);
     if (!t) return NULL;
     t->fn=fn; t->arg=arg; t->detached=detached;
@@ -69,10 +69,15 @@ static OskThread *start(OskThreadFn fn,void *arg,int priority,u32 stack,bool det
     if (prio>0x3f) prio=0x3f;
     if (!stack) stack=OSK_THREAD_DEFAULT_STACK;
     Thread h=NULL;
-    if (io) {
+    if (core==1) {
         Result r=APT_SetAppCpuTimeLimit(25);
         if (R_SUCCEEDED(r)) h=threadCreate(run,t,stack,prio,1,detached);
         OSK_LOGI("CTR91 osk_io APT 25 result %08lx core1 created %d",(unsigned long)r,h!=NULL);
+    } else if (core==2) {
+        bool n3ds=false;
+        if (R_SUCCEEDED(APT_CheckNew3DS(&n3ds)) && n3ds)
+            h=threadCreate(run,t,stack,prio,2,detached);
+        OSK_LOGI("CTR96 New3DS %d core2 created %d",n3ds,h!=NULL);
     }
     if (!h) h=threadCreate(run,t,stack,prio,-2,detached);
     if (!h) { free(t); return NULL; }
@@ -80,12 +85,13 @@ static OskThread *start(OskThreadFn fn,void *arg,int priority,u32 stack,bool det
     return t;
 }
 int osk_os_thread_start(const char *name,int (*fn)(void *),void *arg) {
-    return start(fn,arg,OSK_PRIO_LOW,0,true,false)?0:-1;
+    return start(fn,arg,OSK_PRIO_LOW,0,true,-2)?0:-1;
 }
 OskThread *osk_thread_create(const char *name,OskThreadFn fn,void *arg,int prio,u32 mask,u32 stack) {
     /* Stream refills can preempt gameplay but not the PCM mixer (0x28). */
     if (name && !strcmp(name,"osk_audio_io")) prio=OSK_PRIO_HIGH/2;
-    return start(fn,arg,prio,stack,false,name && !strcmp(name,"osk_io"));
+    int core=name && !strcmp(name,"osk_io")?1:mask==OSK_CORE_2?2:-2;
+    return start(fn,arg,prio,stack,false,core);
 }
 int osk_thread_join(OskThread *t) {
     if (!t || R_FAILED(threadJoin(t->handle,UINT64_MAX))) return -1;

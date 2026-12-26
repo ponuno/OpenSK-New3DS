@@ -1,6 +1,11 @@
 """Bake native 320x240 bottom-screen backplates from the user's LE textures."""
-from magic88 import Archive, key, root, Image, ImageOps, ImageDraw, ImageFilter, np, sys
+from pathlib import Path
+from magic88 import Archive, key, root, Image, ImageOps, ImageDraw, np, sys
 import math
+if len(sys.argv)>2 and sys.argv[2]!="--no-previews":
+    root=Path(sys.argv[2])
+root.mkdir(parents=True,exist_ok=True)
+previews="--no-previews" not in sys.argv[2:]
 archive=Archive(sys.argv[1])
 def image(path):
     return archive.image(key('textures/'+path))
@@ -84,7 +89,7 @@ def plate(i):
 with (root/'panels88.bin').open('wb') as f:
     for i in range(6):
         im=plate(i)
-        im.save(root/f'plate{i}.png')
+        if previews: im.save(root/f'plate{i}.png')
         a=np.array(im,dtype=np.uint16)
         p=((a[:,:,0]>>3)<<11)|((a[:,:,1]>>2)<<5)|(a[:,:,2]>>3)
         f.write(p[::-1].T.astype('<u2').tobytes())

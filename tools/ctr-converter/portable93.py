@@ -15,6 +15,9 @@ from skin95 import stage_skin95
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 LISTS = ROOT / "lists"
+MENU_FILES = ("map.osk", "menu_meshes.osk", "menu_textures.osk", "menu_lock.osk",
+              "menu_lock_tex.osk", "menu_books.osk", "menu_books_tex.osk",
+              "menu_notes.osk", "menu_notes_tex.osk", "menu_particles.osk", "magic88.bin")
 
 
 def ini_language(path):
@@ -102,14 +105,79 @@ class Ctr(options95.Options, World):
                  o("actors_variants.txt"), "--arts", o("magic.txt"), "--out", o("body.osk"))
         vita.merge_paks(o("magicfx.osk"), [o(n+".osk") for n in ("fx","placed","cast","worn","body")])
 
+    def stage_audio95(self):
+        # Dialogue is optional, but sound effects, music and the soundscape are
+        # part of every export. Keep them independent of options95.convert's
+        # optional voices stage.
+        self.run(self.t("osk-audio"), "--data", self.data, "--out", self.out,
+                 "--lang", self.lang, "--ffmpeg", self.ffmpeg,
+                 "--only", "sounds", "--only", "music")
+        self.run(self.t("osk-soundscape"), "--data", self.data, "--out", self.out,
+                 "--music", self.o("music.osk"))
+
     def stage_maps(self):
         self.run(self.t("osk-ctr"), self.data, "Horizon", self.o("oct94.bin"))
         self.build_maps()
         self.run(sys.executable, SCRIPTS/"index58.py", self.o("maps58.bin"), self.o("maps58.idx"))
         self.build_land()
 
+    def stage_magic88(self):
+        """Bake only the magic-preview subset; inventory variants are not FX88 pages."""
+        d, o = self.data, self.o
+        work = Path(self.scratch("magic88"))
+        self.run(self.t("osk-mesh"), "--bsa", d+"/Skyrim - Meshes.bsa",
+                 "--prefix", "meshes/magic/maginv", "--prefix", "meshes/magic/fireballinvart",
+                 "--outdir", str(work), "--out", str(work/"menu_meshes.osk"), *self.th)
+        models = sorted(set(re.findall(r"meshes/magic/[a-z0-9_]+\.nif",
+                                      (work/"meshes_report.json").read_text().lower())))
+        if len(models) < 30:
+            raise ValueError(f"Incomplete magic menu subset: {len(models)} models")
+        self.write_lines(work/"signs.txt", models)
+        self.run(self.t("osk-particles"), "--data", d, "--menu", str(work/"signs.txt"),
+                 "--out", str(work/"menu_particles.osk"))
+        self.run(sys.executable, SCRIPTS/"magic88.py", d+"/Skyrim - Textures.bsa", str(work))
+        (work/"magic88.bin").replace(o("magic88.bin"))
+
+    def stage_menus95(self):
+        """Menu models, their textures and the CTR baked magic-material pages."""
+        d, o = self.data, self.o
+        self.run(self.t("osk-map"), "--lang", self.lang, "--data", d, "--out", o("map.osk.tmp"))
+        self.publish("map.osk")
+        with open(o("uirec.txt"), "wb") as stream:
+            # Do not subtract world meshes from the menu list. Keep the original
+            # menu set intact and make its missing-asset report independent of LOD.
+            have = ",".join(o(p) for p in ("actors_static.osk", "actors.osk", "actors_npc.osk"))
+            self.run(self.t("osk-uirec"), "--lang", self.lang, "--data", d,
+                     "--out", o("ui_records.osk.tmp"), "--have", have,
+                     "--missing", o("menu_missing.txt"), stdout=stream)
+        self.publish("ui_records.osk")
+        books = [line[5:] if line.startswith("book ") else line
+                 for line in self.read_lines(o("uirec.txt")) if line.split()[:1] == ["book"]]
+        self.write_lines(o("books.txt"), [b for b in books if "/note" not in b])
+        self.write_lines(o("notes.txt"), [b for b in books if "/note" in b])
+        self.write_lines(o("screens.txt"), [line[7:] for line in self.read_lines(o("uirec.txt"))
+                                           if line.startswith("screen ")])
+        self.write_lines(o("lock.txt"), ["meshes/interface/lockpicking/lockpick01.nif",
+                                        "meshes/interface/lockpicking/lockpicklock01.nif",
+                                        "meshes/interface/lockpicking/lockpickshiv01.nif",
+                                        "meshes/interface/lockpicking/lockpickskeletonkey01.nif"])
+        self.menu_pak("menu_meshes.osk", "menu_textures.osk", o("menu_missing.txt"),
+                      "--node-pose-list", o("screens.txt"))
+        self.menu_pak("menu_lock.osk", "menu_lock_tex.osk", o("lock.txt"))
+        self.menu_pak("menu_books.osk", "menu_books_tex.osk", o("books.txt"), "--pose",
+                      "meshes/clutter/books/book01/character assets/skeleton.hkx",
+                      "meshes/clutter/books/book01/animations/bookopen.hkx")
+        self.menu_pak("menu_notes.osk", "menu_notes_tex.osk", o("notes.txt"), "--pose",
+                      "meshes/clutter/books/note01/character assets/skeleton.hkx",
+                      "meshes/clutter/books/note01/animations/noteopen.hkx")
+        self.run(self.t("osk-particles"), "--data", d, "--menu", o("menu_missing.txt"),
+                 "--out", o("menu_particles.osk.tmp"))
+        self.publish("menu_particles.osk")
+        self.stage_magic88()
+
     def stage_interface(self):
         d, o = self.data, self.o
+        self.stage_menus95()
         self.run(self.t("osk-skillsky"), "--data", d, "--out", o("skillsky.osk"))
         with open(o("interface.txt"), "wb") as stream:
             self.run(self.t("osk-bsa"), "list", "--prefix", "interface/",
@@ -127,11 +195,20 @@ class Ctr(options95.Options, World):
             self.run(self.t("osk-hud"), "swf", d, source, o(name+".oswf"), *fonts, "--lang", self.lang)
         self.run(self.t("osk-oswz"), self.out, *sorted(o(m+".oswf") for m in vita.UI_MOVIES))
         self.run(self.t("osk-hud"), "bake", d, o("hud.osk"), "--lang", self.lang)
+        if self.lang in ("Chinese", "Japanese") or vita.thousands_of_letters(d, self.lang):
+            rc = self.call([self.t("osk-hud"), "letters", d, o("letters.osk"), "--lang", self.lang])
+            if rc == 3:
+                Path(o("letters.osk")).unlink(missing_ok=True)
+            elif rc or not Path(o("letters.osk")).is_file():
+                raise ValueError("Shared font conversion failed. See conversion.log")
         self.run(sys.executable, SCRIPTS/"hud95.py", o("hud.osk"), o("hud95.bin"))
         self.run(self.t("osk-hud"), "bake-menus", d, o("title-menus.osk"), "--lang", self.lang)
         self.run(sys.executable, SCRIPTS/"title_dragon93.py", "--data", d, "--pack", self.out,
                  "--out", o("dragon93.png"))
         self.run(sys.executable, SCRIPTS/"title93.py", o("title-menus.osk"), self.out, self.lang)
+        self.run(sys.executable, SCRIPTS/"panels88.py", d+"/Skyrim - Textures.bsa",
+                 self.out, "--no-previews")
+        self.run(sys.executable, SCRIPTS/"radar88.py", self.out, self.out)
 
 
 def main():
@@ -173,13 +250,19 @@ def main():
                   ("light95",c.stage_light95),("maps",c.stage_maps),
                   ("fx95",lambda: c.run(sys.executable,SCRIPTS/"fx95.py",tmp,"--profile",args.profile)),
                   ("ui",c.stage_interface),
-                  ("skin95",lambda: stage_skin95(c,args.profile)))
+                  ("skin95",lambda: stage_skin95(c,args.profile)),
+                  ("audio",c.stage_audio95))
         voice_files = options95.convert(c, stages, args, vita)
         names = [n+".osk" for n in (CORE+" "+PACKS).split()] + [m+".oswz" for m in vita.UI_MOVIES]
         (Path(tmp)/"language93.txt").write_bytes((lang+"\n").encode("ascii"))
-        names += ["chargen.osk","chargen_tex.osk","skillsky.osk","hud95.bin","fx95.bin","maps58.bin","maps58.idx","oct94.bin","title93.bin","language93.txt"]
+        names += ["chargen.osk","chargen_tex.osk","skillsky.osk","hud95.bin","panels88.bin","radar88.bin",
+                  "fx95.bin","maps58.bin","maps58.idx","oct94.bin","title93.bin","language93.txt"]
+        names += ["sounds.osk","music.osk","soundscape.osk"]
+        names += list(MENU_FILES)
         names += [n+".osk" for n in WORLD] + SIDE_FILES
         names += voice_files
+        if (Path(tmp)/"letters.osk").is_file():
+            names.append("letters.osk")
         missing = [n for n in names if not (Path(tmp)/n).is_file()]
         if missing:
             c.echo("Missing outputs: "+", ".join(missing))

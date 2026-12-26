@@ -535,7 +535,7 @@ static void residents_draw(const OskAppFrame *f,const ResidentCandidate *candida
         BufInfo_Init(buf);
         if (BufInfo_Add(buf,d->verts,sizeof(RwVertex),2,0x10)<0 ||
             BufInfo_Add(buf,d->uvs,2*sizeof(float),1,2)<0) continue;
-        C3D_TexBind(0,&resident_state.maps[d->texture]);
+        if (omit107!=NO_TEXTURE107) C3D_TexBind(0,&resident_state.maps[d->texture]);
         C3D_AlphaTest(d->cutoff!=0,GPU_GEQUAL,d->cutoff);
         C3D_DrawElements(GPU_TRIANGLES,d->count,C3D_UNSIGNED_SHORT,d->indices);
     }

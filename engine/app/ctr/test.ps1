@@ -1,4 +1,18 @@
-param([switch]$Play,[switch]$Early,[switch]$Baseline,[switch]$Frontend,[switch]$ExitOnly,[switch]$ContinueProbe,[switch]$Dialogue,[switch]$Editor,[ValidateSet('Helgen','Skills','Cart')]$World95)
+param([switch]$Play,[switch]$Early,[switch]$Baseline,[switch]$Frontend,[switch]$ExitOnly,[switch]$ContinueProbe,[switch]$Dialogue,[switch]$Editor,[ValidateSet('Gpu109','Gpu107','Helgen','Skills','Cart','CartDSP','CartCSND','Solitude','SolitudeCSND','SolitudeCold','Walk','WalkForward','WalkCPU','WalkMaestro')]$World95)
+$tune109=$World95 -eq 'Gpu109'
+if ($tune109) { $World95='Gpu107' }
+$unlocked=$World95 -in 'WalkCPU','WalkMaestro'
+$scenario96=$World95
+if ($unlocked) { $World95='Walk' }
+$walkForward=$World95 -eq 'WalkForward'
+if ($walkForward) { $World95='Walk' }
+$cityCold=$World95 -eq 'SolitudeCold'
+if ($cityCold) { $World95='Solitude' }
+$citySound=$World95 -eq 'SolitudeCSND'
+if ($citySound) { $World95='Solitude' }
+$csndProbe=$World95 -eq 'CartCSND'
+$dspProbe=$World95 -eq 'CartDSP'
+if ($dspProbe -or $csndProbe) { $World95='Cart' }
 if ($World95 -and $PSBoundParameters.Count -ne 1) {throw 'Use -World95 alone'}
 if ($Editor) { $ContinueProbe=$true }
 if ($Dialogue -and ($Play -or $Early -or $Baseline -or $Frontend -or $ExitOnly -or $ContinueProbe)) { throw 'Use -Dialogue alone' }
@@ -6,8 +20,12 @@ if ($ContinueProbe -and ($Play -or $Early -or $Baseline -or $Frontend -or $ExitO
 if ($ExitOnly -and ($Play -or $Early -or $Baseline -or $Frontend)) { throw 'Use -ExitOnly alone' }
 $ErrorActionPreference='Stop'
 $log="$env:APPDATA\Azahar\sdmc\OpenSK93.txt"
-$cxi=(Resolve-Path 'build\ctr-shared\logic.cxi').Path
-$cia=(Resolve-Path 'build\ctr-shared\OpenSK93.cia').Path
+$binaryDir=if ($env:CTR_CHECK_OUT) {$env:CTR_CHECK_OUT} else {'build\ctr-shared'}
+$cxi=(Resolve-Path "$binaryDir\logic.cxi").Path
+if ($unlocked -and (Get-Item "$PSScriptRoot\maestro96.h").LastWriteTimeUtc -gt (Get-Item $cxi).LastWriteTimeUtc) {
+    throw 'Rebuild the CXI after changing the hardware palette path'
+}
+$cia=(Resolve-Path "$binaryDir\OpenSK93.cia").Path
 $hash=(Get-FileHash $cia).Hash.ToLowerInvariant()
 $cxiHash=(Get-FileHash $cxi).Hash
 $start=Get-Date
@@ -49,31 +67,252 @@ try {
         $bytes[144]=$bytes[144] -bxor 1
         [IO.File]::WriteAllBytes("$probe\slot63.oss",$bytes)
     }
-    Set-Content $mode $(if ($World95 -eq 'Helgen') {'H'} elseif ($World95 -eq 'Cart') {'J'} elseif ($World95) {'K'} elseif ($Editor) {'P'} elseif ($Dialogue) {'D'} elseif ($ContinueProbe) {'C'} elseif ($ExitOnly) {'X'} elseif ($Frontend) {'F'} elseif ($Play -and $Baseline) {'B'} elseif ($Play -and $Early) {'E'} elseif ($Play) {'R'} else {'T'}) -Encoding ascii
+    Set-Content $mode $(if ($World95 -eq 'Walk') {'W'} elseif ($cityCold) {'Z'} elseif ($citySound) {'s'} elseif ($World95 -eq 'Solitude') {'S'} elseif ($csndProbe) {'N'} elseif ($dspProbe) {'j'} elseif ($World95 -eq 'Helgen') {'H'} elseif ($World95 -eq 'Cart') {'J'} elseif ($World95) {'K'} elseif ($Editor) {'P'} elseif ($Dialogue) {'D'} elseif ($ContinueProbe) {'C'} elseif ($ExitOnly) {'X'} elseif ($Frontend) {'F'} elseif ($Play -and $Baseline) {'B'} elseif ($Play -and $Early) {'E'} elseif ($Play) {'R'} else {'T'}) -Encoding ascii
+    if ($walkForward) {Set-Content $mode 'w' -Encoding ascii}
+    if ($World95 -eq 'Gpu107') {Set-Content $mode 'G' -Encoding ascii}
+    if ($tune109) {
+        $pack109="$env:APPDATA\Azahar\sdmc\land109.etc"
+        [IO.File]::Copy((Resolve-Path 'build/land109.etc').Path,$pack109,$false)
+        $copied109=$true
+        Set-Content $mode 'Q' -Encoding ascii
+    }
+    if ($unlocked) {Set-Content $mode $(if ($scenario96 -eq 'WalkCPU') {'U'} else {'u'}) -Encoding ascii}
+    if ($env:CTR_MAPS110) {
+        if (!$World95 -or $World95 -eq 'Gpu107') {throw 'Use CTR_MAPS110 with a gameplay World95 probe'}
+        $pack110="$original\maps110.bin"
+        [IO.File]::Copy((Resolve-Path $env:CTR_MAPS110).Path,$pack110,$false)
+        $copied110=$true
+    }
+    if ($env:CTR_OPT111) {
+        if ($env:CTR_OPT111 -cnotmatch '^(OFF|A|[VZHPNSI]{1,7})$' -or $World95 -eq 'Gpu107' -or
+            ($env:CTR_OPT111 -eq 'A' -and $World95 -ne 'Cart')) {
+            throw 'CTR_OPT111: use OFF or a combination of VZHPNSI for gameplay'
+        }
+        $cfg111="$env:APPDATA\Azahar\sdmc\OpenSK111.cfg"
+        $stream111=[IO.File]::Open($cfg111,[IO.FileMode]::CreateNew)
+        $created111=$true
+        try {
+            $bytes111=[Text.Encoding]::ASCII.GetBytes($env:CTR_OPT111)
+            $stream111.Write($bytes111,0,$bytes111.Length)
+        } finally { $stream111.Dispose() }
+    }
     $p=Start-Process 'C:\Program Files\Azahar\azahar.exe' -ArgumentList $cxi -PassThru
     if ($World95) {
-        $deadline=$start.AddSeconds($(if ($World95 -eq 'Helgen') {1600} else {200}))
+        # LLE can run at a third of real time. Allow a slow but advancing
+        # replay, and distinguish a stalled guest from a wall-clock limit.
+        $deadline=$start.AddSeconds($(if ($World95 -in 'Helgen','Gpu107') {3600} else {200}))
+        $lastProgress=$start
+        $lastFrame=0
+        $emuLog="$env:APPDATA\Azahar\log\azahar_log.txt"
         do {
             Start-Sleep -Milliseconds 1000
             if ((Test-Path $log) -and (Get-Item $log).LastWriteTime -ge $start) {
-                $text=Get-Content $log -Raw -Encoding UTF8
+                # The guest truncates the log before flushing its first lines.
+                $text=[string](Get-Content $log -Raw -Encoding UTF8)
+                if (!$text) {continue}
+                if ($World95 -eq 'Cart' -and (Get-Date) -gt $start.AddSeconds(50) -and
+                    $text -match 'CTR93 settings defaults' -and $text -notmatch 'CTR93 menu skipped automated') {
+                    throw 'Cart probe did not bypass the frontend'
+                }
                 if ($text -match 'CTR93 exit graphics released') {break}
+                if ($World95 -in 'Helgen','Gpu107') {
+                    $checkpoints=[regex]::Matches($text,'CTR95 Helgen frames (\d+) cart')
+                    if ($checkpoints.Count) {
+                        $frame=[int]$checkpoints[$checkpoints.Count-1].Groups[1].Value
+                        if ($frame -gt $lastFrame) {
+                            $lastProgress=Get-Date
+                            $lastFrame=$frame
+                        }
+                    }
+                    if ((Get-Date) -gt $lastProgress.AddSeconds(300)) {
+                        Copy-Item $log "build\ctr-shared\${World95}95.log"
+                        throw "Helgen: no progress for 300 seconds after frame $lastFrame"
+                    }
+                }
+                if ($World95 -in 'Helgen','Gpu107' -and (Test-Path $emuLog) -and
+                    (Get-Item $emuLog).LastWriteTime -ge $start -and
+                    ((Get-Content $emuLog -Tail 100) -match 'Emulated program broke execution! Reason: PANIC')) {
+                    Copy-Item $emuLog "build\ctr-shared\${World95}-azahar-panic.log"
+                    Copy-Item $log "build\ctr-shared\${World95}95.log"
+                    throw "ARM11 panic: see ${World95}-azahar-panic.log and ${World95}95.log"
+                }
             }
         } while (!$p.HasExited -and (Get-Date) -lt $deadline)
         if (!$text) {throw 'No fresh log'}
-        Copy-Item $log "build\ctr-shared\${World95}95.log"
+        $resultName=if ($unlocked) {$scenario96} elseif ($walkForward) {'WalkForward'} elseif ($cityCold) {'SolitudeCold'} elseif ($citySound) {'SolitudeCSND'} else {$World95}
+        if ($tune109) {$resultName='Gpu109'}
+        Copy-Item $log "build\ctr-shared\${resultName}95.log"
+        if ($created111) {
+            $dir111=New-Item -Force -ItemType Directory -Path "$binaryDir\${resultName}-$env:CTR_OPT111"
+            Copy-Item $log "$dir111\run.log"
+            if ($text -notmatch 'CTR111 early draws (\d+) horizon hits (\d+) builds (\d+) overflow (\d+) static jobs (\d+) skin jobs (\d+)') {
+                throw 'CTR111 missing telemetry'
+            }
+            $jobs111=$Matches.Clone()
+            if ($env:CTR_OPT111 -eq 'A') {
+                if ($text -notmatch 'CTR112 grid PASS') {throw 'Incomplete grid probe'}
+                $grid=@(Get-ChildItem "$env:APPDATA\Azahar\sdmc\grid112-*.bgr" | Where-Object LastWriteTime -ge $start)
+                if ($grid.Count -ne 5) {throw 'Expected five fresh grid captures'}
+                $grid | Copy-Item -Destination $dir111.FullName
+                python "$PSScriptRoot\check_frames112.py" $dir111.FullName
+                if ($LASTEXITCODE) {throw 'Grid comparison failed'}
+            }
+            if ($env:CTR_OPT111 -match '[SI]') {
+                if ($text -notmatch 'CTR112 short draws (\d+) strips (\d+) matrices (\d+)') {
+                    throw 'CTR112 missing LAND telemetry'
+                }
+                if ($env:CTR_OPT111.Contains('S') -ne ([long]$Matches[1] -gt 0) -or
+                    $env:CTR_OPT111.Contains('I') -ne ([long]$Matches[2] -gt 0)) {
+                    throw 'CTR112 LAND path mismatch'
+                }
+            }
+            $npcFlag111=[int]$env:CTR_OPT111.Contains('N')
+            if ($text -notmatch "CTR111 VRAM \d earlyZ \d horizon \d parallel \d NPC $npcFlag111\b") {
+                throw 'CTR111 wrong NPC mode or missing configuration'
+            }
+            foreach ($test111 in @('Z','H','P')) {
+                $index111=@{Z=1;H=2;P=5}[$test111]
+                if ($env:CTR_OPT111.Contains($test111) -ne ([long]$jobs111[$index111] -gt 0)) {
+                    throw "CTR111 unexpected work for $test111"
+                }
+            }
+            if ($env:CTR_OPT111.Contains('V') -ne ($text -match 'CTR111 clouds in VRAM 1024 KiB')) {
+                throw 'CTR111 VRAM allocation mismatch'
+            }
+            $text -split "`n" | Select-String 'CTR111|CTR110|CTR108 VRAM'
+        }
+        if ($copied110) {
+            if ($env:CTR_CHECK_OUT) {Copy-Item $log "$binaryDir\${resultName}110.log"}
+            if ($text -notmatch 'CTR110 uploads ETC1 [1-9]\d* ETC1A4 [1-9]\d* raw [1-9]\d*' -or
+                $text -notmatch 'CTR110 maps [1-9]\d* compressed' -or $text -match 'IO errors [1-9]') {
+                throw 'CTR110: missing adaptive formats or texture I/O error'
+            }
+        }
+        if ($tune109) {
+            Copy-Item $log "$binaryDir\Gpu109.log"
+            $frames109=@(Get-ChildItem "$env:APPDATA\Azahar\sdmc\test109-*.bgr" | Where-Object LastWriteTime -ge $start)
+            if ($frames109.Count -ne 14) {throw "Gpu109: expected 14 fresh captures, found $($frames109.Count)"}
+            $frames109 | Copy-Item -Destination $binaryDir
+            python "$PSScriptRoot\check_frames109.py" $binaryDir
+            if ($LASTEXITCODE) {throw 'Gpu109: invalid frame comparison'}
+        }
+        if ($World95 -in 'Helgen','Gpu107' -and (Get-Date) -ge $deadline -and
+            $text -notmatch 'CTR93 exit graphics released') {
+            throw "${World95}: wall-clock timeout after frame $lastFrame"
+        }
+        if ($csndProbe) {
+            Copy-Item $log 'build\ctr-shared\CartCSND95.log'
+            $text -split "`n" | Select-String 'CTR96 CSND|CTR audio OpenDSP|CTR audio close'
+            if ($text -notmatch 'CTR96 CSND init 00000000 mask \w+ channels [1-9]') {
+                throw 'No CSND channels granted'
+            }
+            if ($text -notmatch '(?s)CTR audio OpenDSP .*CTR96 CSND init .*CTR96 DSP music blocks [1-9]\d* drained 0 .*CTR audio close writes \d+ dropped 0 drained 0') {
+                throw 'Missing DSP playback around CSND allocation'
+            }
+        }
+        if ($dspProbe) {
+            Copy-Item $log 'build\ctr-shared\CartDSP95.log'
+            if ($text -notmatch 'CTR96 DSP music blocks [1-9]\d* drained 0 .*peak ([2-9]|10)\b' -or
+                $text -notmatch 'CTR audio close writes \d+ dropped 0 drained 0' -or
+                $text -notmatch 'audio end .*underruns 0 dropped 0 rejected 0 errors 0') {
+                throw 'No DSP music or audio queue failure'
+            }
+        }
         $text -split "`n" | Select-String 'CTR91 maps |CTR96 |CTR95 (skills|Helgen)|intro95:|CTR91 audio end|CTR93 exit graphics' | Select-Object -Last 18
-        $pattern=if ($World95 -eq 'Helgen') {'^(cart95|ride95|helgen95)\.'} elseif ($World95 -eq 'Cart') {'^cart96-'} else {'^skills95-'}
+        $pattern=if ($World95 -eq 'Solitude') {'^solitude96-[012]\.bgr$'} elseif ($World95 -eq 'Helgen') {'^(cart95|ride95|helgen95|subtitle96)\.'} elseif ($World95 -eq 'Cart') {'^cart96-'} else {'^skills95-'}
+        if ($World95 -eq 'Walk') { $pattern='^walk96-(60|160|260|360)\.bgr$' }
+        if ($World95 -eq 'Helgen' -and $created111) { $pattern='^(cart95|ride95|helgen95|subtitle96|child108)\.' }
         $shots=Get-ChildItem "$env:APPDATA\Azahar\sdmc" -File | Where-Object {$_.Name -match $pattern -and $_.Extension -in '.raw','.bgr' -and $_.LastWriteTime -ge $start}
         foreach ($shot in $shots) {
+            if ($created111) {Copy-Item $shot.FullName $dir111.FullName}
             Copy-Item $shot.FullName build\ctr-shared
             python "$PSScriptRoot\screens93.py" "build\ctr-shared\$($shot.Name)"
             if ($LASTEXITCODE) {throw "Invalid capture: $($shot.Name)"}
+            if ($World95 -eq 'Walk') {
+                Copy-Item "build\ctr-shared\$($shot.BaseName).png" "build\ctr-shared\$resultName-$($shot.BaseName).png"
+            }
         }
         $end=if ($World95 -eq 'Cart') {'CTR96 cart 360 skins [1-9]\d*'} else {"CTR95 $World95 PASS"}
         if ($World95 -eq 'Cart' -and @($shots).Count -ne 3) {throw 'Missing cart captures'}
+        if ($World95 -eq 'Walk') {
+            if (@($shots).Count -ne 4) {throw 'Missing walk captures'}
+            if ($text -notmatch 'CTR96 walk visible [\d.]+ peak [1-9]\d*' -or
+                $text -match 'CTR96 walk \d+ pos .* omitted [1-9]' -or
+                $text -notmatch 'CTR96 walk distance [\d.]+ skins [\d.]+ fps .* over40 \d+/300') {
+                throw 'Incomplete walk or missing actor groups at a checkpoint'
+            }
+            if ($text -notmatch 'audio end .*underruns 0 dropped 0 rejected 0 errors 0' -or
+                $text -notmatch 'CTR audio close writes [1-9]\d* dropped 0 drained 0') {
+                throw 'Walk audio failure'
+            }
+        }
+        if ($World95 -eq 'Solitude') {
+            $text -split "`n" | Select-String 'CTR96 Solitude|CTR96 CSND|CTR audio close'
+            $views=if ($cityCold) {2} else {0..2}
+            foreach ($view in $views) {
+                if ($shots.Name -notcontains "solitude96-$view.bgr" -or
+                    $text -notmatch "CTR96 Solitude view $view world 00037edf") {
+                    throw "Missing Solitude viewpoint $view"
+                }
+            }
+            python "$PSScriptRoot\screens93.py" --bards build\ctr-shared\solitude96-2.png
+            if ($LASTEXITCODE) {throw 'Suspect Bards street geometry'}
+            if ($text -notmatch 'CTR audio close writes [1-9]\d* dropped 0 drained 0' -or
+                $text -notmatch 'CTR96 DSP music blocks \d+ drained 0 .*peak [1-9]' -or
+                $text -notmatch 'audio end .*underruns 0 .*errors 0') {throw 'Solitude audio failure'}
+            if ($citySound -and $text -notmatch 'CTR96 CSND observed starts 3 stops 3') {
+                throw 'CSND playback transitions were not confirmed'
+            }
+        }
         if ($text -notmatch $end -or $text -notmatch 'CTR93 exit graphics released' -or
-            $text -notmatch 'CTR91 maps (8073|8175) ok 1' -or $text -notmatch 'empty 0 IO errors 0') {throw "World95 $World95 failed"}
+            $text -notmatch 'CTR91 maps 8175 ok 1' -or $text -notmatch 'empty 0 IO errors 0') {throw "World95 $World95 failed"}
+        if ($World95 -eq 'Helgen' -and ($text -notmatch 'CTR93 menu play' -or
+            $text -notmatch 'CTR96 general subtitles lines [1-9]\d* draws [1-9]' -or
+            'subtitle96.bgr' -notin $shots.Name)) {throw 'Missing New Game action or scene subtitles'}
+        if ($World95 -in 'Helgen','Gpu107' -and ((Get-FileHash $cxi).Hash -ne $cxiHash -or
+            (Get-FileHash $cia).Hash -ne $hash)) {throw "Build changed during $World95 run"}
+        if ($World95 -eq 'Gpu107') {
+            python "$PSScriptRoot\check_gpu107.py" "build\ctr-shared\${resultName}95.log"
+            if ($LASTEXITCODE) {throw 'GPU comparison failed'}
+        }
+        if ($World95 -eq 'Helgen' -and $text -match 'CTR105 skin stage') {
+            if ($text -notmatch 'CTR105 skin stage (?!0\.00 )\d+\.\d+ submit ' -or
+                $text -notmatch 'CTR96 crowd peak minimum [1-9]\d*/[1-9]\d* omitted 0 texture skips 0 alloc failures 0' -or
+                $text -match 'CTR96 crowd peak .* (?:omitted|texture skips|alloc failures) [1-9]') {
+                throw 'Helgen: missing skin work or crowd rendering failures'
+            }
+        }
+        if ($World95 -eq 'Cart') {
+            if ($text -match 'CTR96 menu prepare anim') {
+                $swaps=[regex]::Matches($text,'CTR96 equip (?:anim \d+|magic) ms (\d+) clip ([\d.]+)')
+                if ($swaps.Count -ne 7 -or $text -notmatch 'CTR96 menu prepare staff ms \d+') {
+                    throw 'Incomplete menu clip test'
+                }
+                foreach ($swap in $swaps) {
+                    if ([int]$swap.Groups[1].Value -gt 33 -or
+                        [double]::Parse($swap.Groups[2].Value,[Globalization.CultureInfo]::InvariantCulture) -le 0) {
+                        throw "Delayed or missing equip animation: $($swap.Value)"
+                    }
+                }
+            }
+            $budgets=[regex]::Matches($text,'CTR96 cart groups (\d+) omitted (\d+) minimum (\d+)/(\d+)')
+            if ($budgets.Count -lt 3) {throw 'Missing cart budget checkpoints'}
+            for ($i=$budgets.Count-3; $i -lt $budgets.Count; $i++) {
+                $row=$budgets[$i]
+                if ([int]::Parse($row.Groups[2].Value) -ne 0 -or
+                    [int]::Parse($row.Groups[3].Value) -gt 36000 -or
+                    [int]::Parse($row.Groups[4].Value) -gt 120000) {
+                    throw "World95 Cart budget failed: $($row.Value)"
+                }
+            }
+            if ($text -match 'CTR93 texture skip ' -or $text -notmatch 'CTR92 dynamic skin .* missing 0 ') {
+                throw 'World95 Cart texture lookup failure'
+            }
+            if ($text -notmatch 'CTR96 cart 360 skins \d+ verts \d+ idx \d+ cumulative texture skips 0 capacity 0') {
+                throw 'World95 Cart texture or capacity failure'
+            }
+            # Heads, clothing and seat placement still require inspecting the three PNGs.
+        }
         if ($World95 -eq 'Skills' -and ($text -notmatch 'CTR96 preload settled' -or
             $text -notmatch 'GPU submitted 1 land [1-9]\d* parts [1-9]\d*' -or
             'skills95-first.bgr' -notin $shots.Name -or 'skills95-world.bgr' -notin $shots.Name)) {throw 'World95 first frame incomplete'}
@@ -162,6 +401,9 @@ try {
             return
         }
         Copy-Item $log build\ctr-shared\exit93.log
+        if ($text -match 'CTR106 scene' -and $text -notmatch '(?s)display probe 4 source 400 output 800.*display probe 5 source 320 output 800.*CTR106 HOME GSP .*?pending 0.*HOME suspend wide 0.*HOME restore wide 0.*display probe 7 source 320 output 800.*display probe 10 source 400 output 400') {
+            throw 'Wide output, scaling or HOME transition failure: see exit93.log'
+        }
         if ($text -notmatch '(?s)CTR93 HOME suspend wide 0.*CTR93 HOME restore wide 0.*CTR91 audio end [^\r\n]*errors 0\b.*CTR audio close writes [1-9]' -or
             $text -match 'wave buffer stuck' -or
             ($text -match 'CTR93 wide on:' -and $text -notmatch '(?s)CTR93 HOME restore wide 0.*CTR93 wide on:')) {
@@ -169,6 +411,15 @@ try {
         }
         if ($text -notmatch '(?s)CTR93 exit probe ready.*CTR93 exit saves and UI released.*CTR91 play end frames 12 .*?empty 0 IO errors 0.*CTR91 engine released heap.*CTR91 shutdown heap[^\r\n]*failures 0.*CTR93 exit graphics released') {
             throw 'Exit probe failed: see build\ctr-shared\exit93.log'
+        }
+        if ($text -match 'CTR109 radar fixture') {
+            $radar="$env:APPDATA\Azahar\sdmc\radar109.raw"
+            if ($text -notmatch 'CTR109 radar fixture 1' -or (Get-Item $radar).LastWriteTime -lt $start) {
+                throw 'Missing radar pins or fresh bottom screen'
+            }
+            Copy-Item $radar $binaryDir
+            python "$PSScriptRoot\screens93.py" "$binaryDir\radar109.raw"
+            if ($LASTEXITCODE) {throw 'Radar capture failed'}
         }
         Write-Output 'CTR93 exit PASS: 12 frames, saves, UI, engine, graphics'
         return
@@ -213,11 +464,17 @@ try {
 } finally {
     if ($p -and !$p.HasExited) {
         $null=$p.CloseMainWindow()
-        if (!$p.WaitForExit(5000)) { $p.Kill() }
+        if (!$p.WaitForExit(5000)) {
+            $p.Kill()
+            $p.WaitForExit()
+        }
     }
     if ($azcfgBytes) { [IO.File]::WriteAllBytes($azcfg,$azcfgBytes) }
     if ($ContinueProbe -and $probe) { Remove-Item -LiteralPath $probe.FullName -Recurse -Force }
     Remove-Item $mode -ErrorAction SilentlyContinue
+    if ($created111) {Remove-Item -LiteralPath $cfg111}
+    if ($copied110) {Remove-Item -LiteralPath $pack110}
+    if ($copied109) {Remove-Item -LiteralPath $pack109}
     if ($mounted95) {Rename-Item $original 'World95-probe'}
     if ($saved95) {Rename-Item $backup 'OpenSK58'}
 }

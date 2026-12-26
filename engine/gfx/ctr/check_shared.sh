@@ -19,6 +19,7 @@ patch --batch --fuzz=0 "$out/app.ctr.c" < engine/app/ctr/audio-mem.patch
 patch --batch --fuzz=0 "$out/app.ctr.c" < engine/app/ctr/sky-maps.patch
 patch --batch --fuzz=0 "$out/app.ctr.c" < engine/app/ctr/hooks93.patch
 patch --batch --fuzz=0 "$out/app.ctr.c" < engine/app/ctr/maps95-app.patch
+patch --batch --fuzz=0 "$out/app.ctr.c" < engine/app/ctr/horizon96.patch
 {
     for dir in $(sed -nE 's/^osk_add_module\(([a-z_]+)[ )].*/\1/p' engine/CMakeLists.txt); do
         [[ $dir == gfx ]] && continue

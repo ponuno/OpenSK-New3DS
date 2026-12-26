@@ -232,6 +232,9 @@ typedef struct OskWorldStats {
     u32 cell_loads;           /* total OSKC loads completed */
     u32 cell_unloads;
     u32 cell_heap_used;
+#ifdef OSK_CTR
+    u32 cell_heap_reserved;
+#endif
     u32 cell_heap_stalls;     /* OSKC loads deferred: heap full */
     u32 pending_cell_requests;
     /* last build_draws */

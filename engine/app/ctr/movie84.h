@@ -14,6 +14,7 @@ static unsigned tile84(unsigned x,unsigned y,unsigned w) {
     return (y&~7u)*w+(x&~7u)*8+(x&1)+2*(y&1)+2*(x&2)+4*(y&2)+4*(x&4)+8*(y&4);
 }
 #include "prompt93.h"
+#include "subtitles96.h"
 #include "hud95.h"
 static unsigned spread84(unsigned n) {
     n=(n|(n<<4))&0x0f0f;
@@ -100,6 +101,10 @@ int ctr95_skill_sky(OskFile *f,u32 size,OskSkillArt *art,int *img) {
     if (osk_file_read_at(f,0,&h,sizeof h)!=sizeof h || h.magic!=OSK_SKILLSKY_MAGIC ||
         h.version!=OSK_SKILLSKY_VERSION || h.size!=size) return 0;
     u8 *buf=malloc(65536);
+    bool buf_linear=false;
+    /* The normal heap can be too fragmented for this short-lived tile even
+       when linear memory still has a contiguous page available. */
+    if (!buf) { buf=linearAlloc(65536); buf_linear=buf!=NULL; }
     if (!buf) return 0;
     const unsigned widths[]={4096,1024,512},heights[]={512,1024,256};
     for (unsigned i=0;i<OSK_SKILLSKY_IMAGES;i++) {
@@ -127,18 +132,24 @@ int ctr95_skill_sky(OskFile *f,u32 size,OskSkillArt *art,int *img) {
         C3D_TexFlush(&p->tex);
     }
     memcpy(art,h.art,sizeof h.art);
-    free(buf);
+    if (buf_linear) linearFree(buf); else free(buf);
     return 1;
 fail:
-    free(buf);
+    if (buf_linear) linearFree(buf); else free(buf);
     return 0; /* sky_close releases all successfully allocated image IDs */
 }
+#include "letters113.h"
+#include "core/letters.h"
 static int image84(const SwfImage *im) {
-    if (!im->w || !im->h || im->w>4096 || im->h>4096 || im->fmt>2) return 0;
+    if (!im->w || !im->h || im->w>4096 || im->h>4096 || im->fmt>3) return 0;
+    bool glyph=im->fmt==1 || im->fmt==3;
     // Keep 16-bit pages inside PICA's 1024 limit and the small VRAM budget.
     // A8 glyph pages keep their resolution so text edges survive minification.
     unsigned step=1;
-    if (im->fmt==1) {
+    if (im->fmt==3) {
+        if (im->w<4 || im->h<4 || (im->w&(im->w-1)) || (im->h&(im->h-1))) return 0;
+        while (im->w/step>1024 || im->h/step>1024) step*=2;
+    } else if (im->fmt==1) {
         if (im->w>1024 || im->h>1024) return 0;
     } else {
         while (im->w/step>1024 || im->h/step>1024) step*=2;
@@ -152,7 +163,7 @@ static int image84(const SwfImage *im) {
     while (id<PAGES84 && pages84[id].tex.data) id++;
     if (id==PAGES84) return 0;
     struct Page84 *p=pages84+id;
-    while (!page_alloc95(p,w,h,im->fmt==1?GPU_A8:GPU_RGBA4)) {
+    while (!page_alloc95(p,w,h,glyph?GPU_A8:GPU_RGBA4)) {
         /* Linear RAM can be fragmented after travel. Downsample the page
            before evicting scenery; DXT blocks support steps 1, 2 and 4. */
         if (step<(im->fmt==1?2u:4u) && tw>=16 && th>=16 && !(tw&1) && !(th&1)) {
@@ -177,7 +188,10 @@ static int image84(const SwfImage *im) {
     }
     p->u=(float)tw/w; p->v=(float)th/h;
     memset(p->tex.data,0,p->tex.size);
-    if (im->fmt==2) {
+    if (im->fmt==3) {
+        for (unsigned y=0;y<im->h/4;y++) for (unsigned x=0;x<im->w/4;x++)
+            glyph113(im->px,im->w,im->h,x,y,step,p->tex.data,w);
+    } else if (im->fmt==2) {
         for (unsigned y=0;y<im->h/4;y++) for (unsigned x=0;x<im->w/4;x++)
             block84(im,x,y,step,p->tex.data,w);
     } else if (im->fmt==1) {
@@ -331,6 +345,7 @@ static void setup84(void) {
     osk_ui_set_dialogue_font_scale(OSK_DIALOGUE_FONT_SCALE_MAX);
     const OskUiSwfHost host={image84,free84,poly84,osk_app_ui_sound,osk_app_item_sound};
     osk_ui_swf_init("sdmc:/3ds/OpenSK58/",&host);
+    osk_ui_letters_load("sdmc:/3ds/OpenSK58/",image84);
     osk_ui_map_load("sdmc:/3ds/OpenSK58/");
 }
 static u32 journal_quest84(void) {
@@ -416,7 +431,26 @@ static void terrain84(const OskUiMapView *v) {
     poly84(panel84,&q);
 }
 static bool capture_fav93;
+static void menu84_inner(u32 held,u32 down,const circlePosition *test_look);
 static void menu84(u32 held,u32 down,const circlePosition *test_look) {
+    /* Skill-sky pages and the paused 3D map reuse the renderer's model arena
+       only while the menu callback runs. Do not leak that temporary pause into
+       replay cleanup, which can clear tab83 outside this function. */
+    int paused=osk_app_is_paused();
+    if (tab83) osk_app_pause(1);
+    u32 revision=osk_inv_equip_revision();
+    menu84_inner(held,down,test_look);
+    if (revision!=osk_inv_equip_revision()) {
+        OskInvEquipStats es;
+        osk_inv_equip_stats(&es);
+        u64 start=osGetTime();
+        osk_body_prepare_menu_clips(es.weapon?es.weapon_anim:0,es.offhand_weapon?es.offhand_anim:0,
+                                    es.offhand_weapon!=0,es.scroll || es.offhand_scroll);
+        OSK_LOGI("CTR96 menu equip clips %u ms",(unsigned)(osGetTime()-start));
+    }
+    if (!tab83 || !paused) osk_app_pause(0);
+}
+static void menu84_inner(u32 held,u32 down,const circlePosition *test_look) {
     if (osk_ui_box_active()) {
         /* Preserve the world/menu framebuffer and avoid allocating a second movie. */
         circlePosition zero={0};

@@ -32,6 +32,7 @@ typedef struct {
 static C3D_RenderTarget *wide93_top;
 static Wide93Blit *wide93_blit;
 static bool wide93_failed, wide93_active;
+static bool wide93_log_pending;
 static unsigned wide93_frames, wide93_fallback_frames, wide93_switches;
 static aptHookCookie home93_cookie;
 static void home93_event(APT_HookType event, void *unused);
@@ -67,6 +68,7 @@ static void wide93_disable(void) {
     C3D_RenderTargetSetOutput(screen.top, GFX_TOP, GFX_LEFT, WIDE93_TRANSFER_FLAGS);
     gfxSetWide(false);
     wide93_active = false;
+    wide93_log_pending=true;
     wide93_switches++;
     OSK_LOGI("CTR93 wide off: 400x240 target");
 }
@@ -74,22 +76,41 @@ static void wide93_disable(void) {
 /* APT captures a 400-column image after the suspend callbacks. Hand it
  * a normal RGB8 framebuffer, including the actual LCD mode change at VBlank.
  * The next game frame re-enables wide output using the user's setting. */
+static void home106_prepare(void) {
+    if (!aptIsActive()) return;
+    bool wide=wide93_active;
+    /* Relinking drains the GX queue even on a slow frame. A VBlank by
+       itself doesn't guarantee that the display transfer has finished. */
+    if (wide) wide93_disable();
+    else C3D_RenderTargetSetOutput(screen.top,GFX_TOP,GFX_LEFT,WIDE93_TRANSFER_FLAGS);
+    for (int i=0;i<4 && gspIsPresentPending(GFX_TOP);i++) gspWaitForVBlank();
+    if (wide) {
+        /* Commit normal output to both LCD buffer slots before APT captures
+           the screen. Never touch the next buffer while a swap is pending. */
+        for (int bank=0;bank<2 && !gspIsPresentPending(GFX_TOP);bank++) {
+            u8 *back=gfxGetFramebuffer(GFX_TOP,GFX_LEFT,NULL,NULL);
+            enum { column=240*3 };
+            GSPGPU_InvalidateDataCache(back,800*column);
+            for (int x=1;x<400;x++)
+                memcpy(back+x*column,back+2*x*column,column);
+            GSPGPU_FlushDataCache(back,400*column);
+            gfxScreenSwapBuffers(GFX_TOP,false);
+            for (int i=0;i<4 && gspIsPresentPending(GFX_TOP);i++) gspWaitForVBlank();
+        }
+    }
+    GSPGPU_CaptureInfo info={0};
+    Result rc=GSPGPU_ImportDisplayCaptureInfo(&info);
+    OSK_LOGI("CTR106 HOME GSP %08lx format %lx/%lx stride %lu/%lu pending %d SYSTEM free %lu KiB",
+             (unsigned long)rc,(unsigned long)info.screencapture[0].format,(unsigned long)info.screencapture[1].format,
+             (unsigned long)info.screencapture[0].framebuf_widthbytesize,
+             (unsigned long)info.screencapture[1].framebuf_widthbytesize,
+             (int)gspIsPresentPending(GFX_TOP),(unsigned long)osGetMemRegionFree(MEMREGION_SYSTEM)/1024);
+}
 static void home93_event(APT_HookType event, void *unused) {
     (void)unused;
     ctr_audio_power(event);
     if (event!=APTHOOK_ONSUSPEND && event!=APTHOOK_ONRESTORE) return;
-    if (event==APTHOOK_ONSUSPEND && wide93_active) {
-        wide93_disable();
-        gspWaitForVBlank();
-        u8 *back=gfxGetFramebuffer(GFX_TOP,GFX_LEFT,NULL,NULL);
-        enum { column=240*3 };
-        GSPGPU_InvalidateDataCache(back,800*column);
-        for (int x=1;x<400;x++)
-            memcpy(back+x*column,back+2*x*column,column);
-        GSPGPU_FlushDataCache(back,400*column);
-        gfxScreenSwapBuffers(GFX_TOP,false);
-        gspWaitForVBlank();
-    }
+    if (event==APTHOOK_ONSUSPEND) home106_prepare();
     OSK_LOGI("CTR93 HOME %s wide %d",event==APTHOOK_ONSUSPEND?"suspend":"restore",(int)gfxIsWide());
     osk_log_flush();
 }
@@ -105,6 +126,7 @@ static bool wide93_sync(void) {
         return false;
     }
     if (!wide93_top) {
+        OSK_LOGI("CTR108 VRAM before Wide %u KiB free",(unsigned)(vramSpaceFree()/1024));
         wide93_top = C3D_RenderTargetCreate(240, 800, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
         if (!wide93_top) {
             wide93_failed = true;
@@ -125,8 +147,10 @@ static bool wide93_sync(void) {
             return false;
         }
         wide93_active = true;
+        wide93_log_pending=true;
         wide93_switches++;
-        OSK_LOGI("CTR93 wide on: 400x240 scene quad -> 800x240 top");
+        OSK_LOGI("CTR93 wide on: 800x240 top");
+        OSK_LOGI("CTR108 VRAM Wide %u KiB free",(unsigned)(vramSpaceFree()/1024));
     }
     return true;
 }

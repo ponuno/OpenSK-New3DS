@@ -8,7 +8,9 @@
 #include "core/heap.h"
 #include "core/log.h"
 
-enum { CAPACITY=40u<<20, THRESHOLD=64u<<10 };
+/* The world starts with 3 MiB instead of 12. Return four of the nine
+ * released MiB to linear allocations for streamed meshes and textures. */
+enum { CAPACITY=36u<<20, THRESHOLD=64u<<10 };
 static void *pool;
 static OskHeap *heap;
 static LightLock lock;

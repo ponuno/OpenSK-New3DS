@@ -1,4 +1,5 @@
 """One committed checkpoint per stage. Work files never alias the cache."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import hashlib
 import json
@@ -6,21 +7,22 @@ import os
 from pathlib import Path
 import shutil
 
-from verify95 import sha, write, report
+from verify95 import WORKERS, copy_sha, sha, sha_many, write, report
 
 
-VERSIONS = dict(core=1, motion=2, actors=1, effects=1, maps=2, ui=3,
-                world=1, textures=1, voices=1, skin95=1, light95=1, fx95=1)
+VERSIONS = dict(core=1, motion=2, actors=1, effects=1, maps=2, ui=6,
+                world=1, textures=1, voices=1, skin95=1, light95=1, fx95=1, audio=1)
 DEPENDENCIES = dict(actors=("core", "motion"), effects=("actors", "motion"),
                     world=("core", "motion", "actors", "effects"),
                     textures=("world",), maps=("world", "effects"),
                     ui=("core", "maps", "actors"), voices=("core",),
-                    skin95=("motion", "actors"), light95=("world",), fx95=("maps", "effects"))
+                    skin95=("motion", "actors"), light95=("world",), fx95=("maps", "effects"),
+                    audio=("core",))
 FORMAT_GROUPS = dict(core="records questai env doors", motion="anims horses werewolf killmoves tails player chargen",
                      actors="actors", effects="effects", maps="worldmap", ui="ui",
                      world="world world2 meshes waters lodblk collision physics navmesh scripts worldmap",
                      textures="meshes", voices="audio voices", skin95="player actors",
-                     light95="world world2 meshes", fx95="effects")
+                     light95="world world2 meshes", fx95="effects", audio="audio")
 # Replacements can have the same size and timestamp as the base archives.
 OVERLAYS = {
     "skin95": ("actors.osk", "actors_npc.osk", "player_skin.osk", "bows.osk"),
@@ -58,21 +60,31 @@ def workspace(out):
             shutil.rmtree(work, ignore_errors=True)
 
 
-def sources(data, root):
+def sources(data, root, need_voice=True):
     # Hash contents, including loose overrides. Do not rely on archive mtimes.
     common, voice, text = {}, {}, {}
+    jobs = []
     for path in data.rglob("*"):
         if not path.is_file():
             continue
         rel = path.relative_to(data).as_posix().lower()
-        group = (voice if rel.startswith("skyrim - voices") else
-                 text if rel.startswith("strings/") else common)
-        group[rel] = sha(path)
+        if rel.startswith("skyrim - voices"):
+            if not need_voice:
+                continue
+            group = voice
+        else:
+            group = text if rel.startswith("strings/") else common
+        jobs.append((rel, group, path))
     for folder in ("lists", "scripts"):
         for path in (root/folder).rglob("*"):
             if (path.is_file() and "__pycache__" not in path.parts
                     and path.name not in ("skin95.py", "fx95.py")):
-                common["package/"+path.relative_to(root).as_posix()] = sha(path)
+                jobs.append(("package/"+path.relative_to(root).as_posix(), common, path))
+    # Keep the same content digests; hashing independent files in parallel only
+    # shortens the wait before the first stage starts.
+    values = sha_many(job[2] for job in jobs)
+    for (key, group, _), value in zip(jobs, values):
+        group[key] = value
     return digest(common), digest(voice), digest(text)
 
 
@@ -100,16 +112,59 @@ def restore(folder, key, work, binary):
         for name, value in record["files"].items():
             path = folder/"files"/name
             if (Path(name).anchor or ".." in Path(name).parts or ":" in name or
-                    path.resolve() != path or sha(path) != value):
+                    path.resolve() != path):
                 return None
         for kind in ("models", "textures"):
             if not isinstance(record["missing"][kind], list):
                 return None
     except (OSError, KeyError, TypeError, ValueError, AttributeError):
         return None
-    for name in record["files"]:
-        (work/name).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(folder/"files"/name, work/name)
+    # Verify and copy each cached file in the same read pass. Temporary copies
+    # keep the work folder untouched until every file matches its checksum.
+    names = list(record["files"])
+    def cached_size(name):
+        try:
+            return (folder/"files"/name).stat().st_size
+        except OSError:
+            return -1
+    names.sort(key=cached_size, reverse=True)
+    def prepare(name):
+        target = work/name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temp = target.with_name(target.name + ".opensk-restore")
+        try:
+            if copy_sha(folder/"files"/name, temp) != record["files"][name]:
+                raise ValueError("Cached file changed: " + name)
+            return temp, target
+        except BaseException:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+    prepared = []
+    pool = ThreadPoolExecutor(max_workers=WORKERS)
+    try:
+        futures = [pool.submit(prepare, name) for name in names]
+        for future in futures:
+            try:
+                prepared.append(future.result())
+            except Exception:
+                for pending in futures:
+                    pending.cancel()
+                for done in futures:
+                    if done.cancelled():
+                        continue
+                    try:
+                        temp, _ = done.result()
+                        temp.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                return None
+    finally:
+        pool.shutdown(wait=True)
+    for temp, target in prepared:
+        temp.replace(target)
     return record
 
 
@@ -117,13 +172,18 @@ def save(folder, key, work, before, converter):
     if folder.exists():
         shutil.rmtree(folder)
     (folder/"files/logs").mkdir(parents=True)
+    changes = [name for name, stamp in snapshot(work).items()
+               if name in OVERLAYS.get(folder.name, ()) or before.get(name) != stamp]
+    changes.sort(key=lambda name: (work/name).stat().st_size, reverse=True)
+    def commit(name):
+        copy = folder/"files"/name
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        return name, copy_sha(work/name, copy)
     files = {}
-    for name, stamp in snapshot(work).items():
-        if name in OVERLAYS.get(folder.name, ()) or before.get(name) != stamp:
-            copy = folder/"files"/name
-            copy.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(work/name, copy)
-            files[name] = sha(copy)
+    if changes:
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+            for name, value in pool.map(commit, changes):
+                files[name] = value
     record = dict(key=key, files=files, tools={p.name: sha(p) for p in converter.tools95},
                   missing={k: sorted(v) for k, v in converter.missing95.items()})
     write(folder/"checkpoint.json", json.dumps(record))
@@ -135,7 +195,8 @@ def run(converter, stages, options, formats):
     root = Path(converter.bin).parent
     out = work.parents[1]
     print("Checking source and converter SHA-256…", flush=True)
-    common, voice, text = sources(Path(converter.data), root)
+    common, voice, text = sources(Path(converter.data), root,
+                                  any(name == "voices" for name, _ in stages))
     stamps, reports = {}, {}
     forced = set(options.redo)
     if forced.difference(dict(stages)):
@@ -145,7 +206,7 @@ def run(converter, stages, options, formats):
         deps = DEPENDENCIES.get(name, ())
         versions = {s: formats.get(s, 1) for s in FORMAT_GROUPS[name].split()}
         inputs = [common, VERSIONS[name], versions, {d: stamps[d] for d in deps}]
-        if name in ("core", "ui", "world"):
+        if name in ("core", "ui", "world", "audio"):
             inputs.extend((converter.lang, text))
         if name in ("textures", "maps", "skin95", "light95", "fx95"):
             inputs.append(options.profile)
@@ -157,6 +218,8 @@ def run(converter, stages, options, formats):
             inputs.extend(sha(work/p) for p in ("maps58.bin", "maps58.idx", "particles.osk"))
         if name == "voices":
             inputs.extend((voice, options.voice, sha(Path(converter.ffmpeg))))
+        if name == "audio":
+            inputs.append(sha(Path(converter.ffmpeg)))
         key = digest(inputs)
         folder = work.parent/name
         record = None

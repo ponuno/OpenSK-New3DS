@@ -16,11 +16,12 @@ CODES = dict(English="en", German="de ger", French="fr fre", Italian="it ita",
              Spanish="es spa", Polish="pl pol", Czech="cs cz", Russian="ru rus", Japanese="ja jp")
 CAPS = {"Performance": (128, 256, 64), "Balanced": (256, 512, 128),
         "Quality": (512, 1024, 256)}
+TEXT_LANGUAGES = (*CODES, "Chinese")
 
 
 def arguments(parser):
     parser.add_argument("--profile", choices=CAPS, default="Balanced")
-    parser.add_argument("--text", choices=["Auto", *CODES], default="Auto")
+    parser.add_argument("--text", choices=["Auto", *TEXT_LANGUAGES], default="Auto")
     parser.add_argument("--voice", choices=["Off", "Original", *CODES], default="Off")
     parser.add_argument("--rebuild", action="store_true")
     parser.add_argument("--redo", action="append", choices=cache95.VERSIONS, default=[])
@@ -76,7 +77,7 @@ def probe():
     if not (data/"Skyrim.esm").is_file():
         raise ValueError("Select Skyrim LE Data")
     found, reason = voices(data, ROOT)
-    print("Text", *(lang for lang in CODES if (data/"Strings"/f"Skyrim_{lang}.strings").is_file()))
+    print("Text", *(lang for lang in TEXT_LANGUAGES if (data/"Strings"/f"Skyrim_{lang}.strings").is_file()))
     print("Voice", *found)
     print("Hint", reason)
     for profile in CAPS:
@@ -169,24 +170,24 @@ def convert(c, stages, args, vita):
 def publish(out, work, names):
     target = out/"OpenSK58"
     target.mkdir(exist_ok=True)
-    manifest = {}
     for name in names:
         path = work/name
         if path.stat().st_size > 0xffffffff:
             raise ValueError("File exceeds the FAT32 limit: " + name)
         if not path.stat().st_size:
             raise ValueError("Empty file: " + name)
-        manifest[name] = verify95.sha(path)
+    checksums = verify95.sha_many(work/name for name in names)
+    manifest = dict(zip(names, checksums))
     for name, checksum in manifest.items():
         (work/name).replace(target/name)
         print(checksum, name, flush=True)
-    # Remove only previously managed voice files, never unrelated content.
+    # Remove only previously managed optional outputs.
     if (out/"OpenSK58.sha256").exists():
         try:
             previous = verify95.entries(out)
         except ValueError:
             previous = {}
-        for name in VOICE_FILES:
+        for name in (*VOICE_FILES, "letters.osk"):
             if name in previous and name not in manifest:
                 (target/name).unlink(missing_ok=True)
     verify95.write(out/"OpenSK58.sha256", "".join(f"{h}  {n}\n" for n,h in manifest.items()))

@@ -99,12 +99,7 @@ try {
         '-c','compat/win32/osk_win32_compat.c','-o','build/portable-native/maps-obj/osk_win32_compat.o'
     )
     if ($rc -ne 0) { Get-Content (Join-Path $build 'maps-compat.log') -Tail 40; throw "maps compat compile failed" }
-    $rc = Invoke-Logged (Join-Path $build 'maps-manifest.log') 'windres' @(
-        '-I','compat/win32','compat/win32/utf8_manifest.rc','-O','coff',
-        '-o','build/portable-native/maps-obj/utf8_manifest.o'
-    )
-    if ($rc -ne 0) { Get-Content (Join-Path $build 'maps-manifest.log') -Tail 40; throw "maps manifest compile failed" }
-
+    # CMake already compiled the manifest with the generated osk_rc_version.h.
     $mapsArgs = @(
         '-O2','-std=gnu++17','-Wall','-Wextra','-Wno-unused-parameter',
         '-D_USE_MATH_DEFINES','-DWIN32_LEAN_AND_MEAN','-DNOMINMAX',
@@ -113,7 +108,7 @@ try {
         '-Ishared/include','-Ithird_party/meshoptimizer/src','-Iengine',
         'engine/app/ctr/maps.cpp','tools/oskc/bsa.cpp','tools/oskc/dds.cpp','tools/oskc/util.cpp',
         'build/portable-native/maps-obj/osk_win32_compat.o',
-        'build/portable-native/maps-obj/utf8_manifest.o',
+        'build/portable-native/generated/utf8_manifest.o',
         $binmode, '-static','-static-libgcc','-static-libstdc++','-lz',
         '-o','build/portable-native/osk-maps.exe'
     )

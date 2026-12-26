@@ -2,14 +2,54 @@
 ; All input UVs already use the bottom-origin PICA convention.
 .fvec projection[4]
 .fvec colorScale
+.fvec bones[90]
+.bool skinned
+.bool four
 .out outpos position
 .out outclr color
 .out outuv texcoord0
 .proc main
-    dph outpos.x, v0, projection[0]
-    dph outpos.y, v0, projection[1]
-    dph outpos.z, v0, projection[2]
-    dph outpos.w, v0, projection[3]
+    ifu skinned
+        ; v3.xy holds row offsets, v3.w is the second weight in bytes.
+        mova a0.xy, v3
+        dph r0.x, v0, bones[a0.x]
+        dph r0.y, v0, bones[a0.x+1]
+        dph r0.z, v0, bones[a0.x+2]
+        dph r1.x, v0, bones[a0.y]
+        dph r1.y, v0, bones[a0.y+1]
+        dph r1.z, v0, bones[a0.y+2]
+        mul r2, colorScale, v3
+        ; Blend the difference to avoid scaling a large world translation twice.
+        add r1.xyz, r1, -r0
+        mul r1.xyz, r1, r2.www
+        ifu four
+            ; Full meshes retain all weights. Accumulate relative to bone 0.
+            mova a0.xy, v4
+            dph r3.x, v0, bones[a0.x]
+            dph r3.y, v0, bones[a0.x+1]
+            dph r3.z, v0, bones[a0.x+2]
+            dph r4.x, v0, bones[a0.y]
+            dph r4.y, v0, bones[a0.y+1]
+            dph r4.z, v0, bones[a0.y+2]
+            mul r2, colorScale, v4
+            add r3.xyz, r3, -r0
+            add r4.xyz, r4, -r0
+            mul r3.xyz, r3, r2.zzz
+            mul r4.xyz, r4, r2.www
+            add r1.xyz, r1, r3
+            add r1.xyz, r1, r4
+        .end
+        add r0.xyz, r0, r1
+        dph outpos.x, r0, projection[0]
+        dph outpos.y, r0, projection[1]
+        dph outpos.z, r0, projection[2]
+        dph outpos.w, r0, projection[3]
+    .else
+        dph outpos.x, v0, projection[0]
+        dph outpos.y, v0, projection[1]
+        dph outpos.z, v0, projection[2]
+        dph outpos.w, v0, projection[3]
+    .end
     mul outclr, colorScale, v1
     mov outuv, v2
     end

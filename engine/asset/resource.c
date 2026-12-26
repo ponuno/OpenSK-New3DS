@@ -51,7 +51,8 @@ enum {
     F_IN_CACHE = 1u << 5,    /* in the per-type LRU cache list (refcount 0, resident) */
     F_DIRTY = 1u << 6,       /* texture gpu handle changed this update (rebind dependents) */
     F_MEMORY = 1u << 7,      /* mesh: created from caller memory (T-CHARGEN); freed on the last release, never cached */
-    F_PEND_UPG = 1u << 8     /* in pending[] as a resident texture upgrade (tracked by R.pending_upg_count) */
+    F_PEND_UPG = 1u << 8,    /* in pending[] as a resident texture upgrade (tracked by R.pending_upg_count) */
+    F_ACTOR = 1u << 9
 };
 
 typedef struct ResMeta {
@@ -578,6 +579,17 @@ static OskResHandle acquire(u64 key, OskResType type, f32 priority) {
 }
 
 OskResMesh osk_res_mesh_acquire(u64 key, f32 priority) { return acquire(key, OSK_RES_MESH, priority); }
+#ifdef OSK_CTR
+static u32 actor_reserve = 1u << 20;
+void osk_res_actor_extra_mb(int enabled) { actor_reserve = (enabled ? 2u : 1u) << 20; }
+OskResMesh osk_res_actor_mesh_acquire(u64 key) {
+    OskResMesh h = osk_res_mesh_acquire(key, 1.f);
+    u32 idx;
+    ResSlot *s = slot_of(h, &idx);
+    if (s) s->flags |= F_ACTOR;
+    return h;
+}
+#endif
 OskResTexture osk_res_texture_acquire(u64 key, f32 priority) { return acquire(key, OSK_RES_TEXTURE, priority); }
 OskResTerrain osk_res_terrain_acquire(u64 key, f32 priority) { return acquire(key, OSK_RES_TERRAIN, priority); }
 
@@ -2304,12 +2316,12 @@ static void on_read_done(void *user, OskStreamId id, OskResult result, void *dst
 /* T-CHARGEN: a mesh built on the CPU (a morphed head). The OSKM payload is copied into a renderer mesh allocation and
  * goes through the normal path (material textures acquired, draw gate); the slot is never cached or evicted and is
  * freed on its last release. `key` must not be in use (callers use a synthetic key per build). */
-static int ensure_budget(u32 type, u32 bytes, u32 *evictions_left, f32 priority);
+static int ensure_budget(u32 type, u32 bytes, u32 *evictions_left, f32 priority, u32 reserve);
 static void *gpu_alloc(u32 type, u32 size, void **cookie);
 OskResMesh osk_res_mesh_from_memory(u64 key, const void *payload, u32 size, f32 priority) {
     if (!R.initialized || !key || !payload || !size || hash_find(key) != NONE || R.free_head == NONE) return 0;
     u32 ev = 16;
-    if (!ensure_budget(OSK_RES_MESH, size, &ev, priority)) {
+    if (!ensure_budget(OSK_RES_MESH, size, &ev, priority, 0)) {
         /* the player's own body and face come first: they may go over (the pools keep headroom). In Helgen, where the
          * streamed meshes fill the budget, the character creator showed a bald head and no body. */
         if (priority < OSK_RES_PRIORITY_MUST) {
@@ -2437,7 +2449,7 @@ static u64 res_used(u32 type) {
 
 #define MUST_SEE 24.f /* (osk_res_priority: about the half height in pixels) */
 #define MUST_SEE_BYTES (4u << 20)
-static int ensure_budget(u32 type, u32 bytes, u32 *evictions_left, f32 priority) {
+static int ensure_budget(u32 type, u32 bytes, u32 *evictions_left, f32 priority, u32 reserve) {
     OskResTypeStats *ts = &R.stats.type[type];
     if (!R.cfg.shared_mesh_texture || type == OSK_RES_TERRAIN) {
         while ((u64)ts->resident_bytes + ts->in_flight_bytes + bytes > R.cfg.budget[type]) {
@@ -2485,7 +2497,8 @@ static int ensure_budget(u32 type, u32 bytes, u32 *evictions_left, f32 priority)
             continue;
         /* a mesh that is large on screen (someone who walks up, the player's clothes) does not wait for ever behind what
          * a dense place holds already: the pools keep more room than the budgets say */
-        if (type == OSK_RES_MESH && priority >= MUST_SEE && comb <= total + MUST_SEE_BYTES && own <= cap + MUST_SEE_BYTES) return 1;
+        if (type == OSK_RES_MESH && priority >= MUST_SEE && comb <= total + MUST_SEE_BYTES - reserve &&
+            own <= cap + MUST_SEE_BYTES - reserve) return 1;
         return 0;
     }
 }
@@ -2848,7 +2861,13 @@ static int issue(u32 idx, u32 *evictions_left) {
             }
         }
     }
-    if (!ensure_budget(s->type, alloc_size, evictions_left, eff_priority(s))) {
+    u32 reserve = 0;
+#ifdef OSK_CTR
+    /* When the cloud image moved to VRAM the mesh budget grew by one MiB.
+     * Keep the scenery ceiling unchanged so bodies get that space. */
+    if (s->type == OSK_RES_MESH && !(s->flags & F_ACTOR)) reserve = actor_reserve;
+#endif
+    if (!ensure_budget(s->type, alloc_size, evictions_left, eff_priority(s), reserve)) {
         if (!(s->flags & F_PENDING)) return -1; /* freed by a mesh eviction (its last reference) */
         R.stats.budget_stalls++;
         return 0;
@@ -3037,6 +3056,9 @@ void osk_res_update(void) {
     /* A type blocked by the memory budget is left out and the selection runs again (at most once per type): its requests
      * used to fill the whole top-K, so the other types got no read at all while it stayed blocked. */
     u32 blocked = 0;
+#ifdef OSK_CTR
+    unsigned actor_stalls = 0;
+#endif
     /* upgrades may use more slots while nothing waits to become drawable: with 4 the card idles between updates and up
      * to a hundred objects kept their low mips for seconds */
     u32 upg_cap = R.cfg.max_upgrades_in_flight;
@@ -3088,6 +3110,10 @@ void osk_res_update(void) {
             if (ps->state == OSK_RES_RESIDENT && upg_full) continue;
             if (dp < 0.0f) dp = decayed_priority_inv(ps, inv_decay);
             f32 p = dp * class_weight(ps);
+#ifdef OSK_CTR
+            /* A stalled scenery request blocks all later meshes for this frame. */
+            if ((ps->flags & F_ACTOR) && visible_need(ps)) p += 1.e7f;
+#endif
             if (n == k && p <= topp[n - 1]) continue;
             u32 j = n < k ? n++ : n - 1;
             while (j > 0 && topp[j - 1] < p) {
@@ -3107,6 +3133,11 @@ void osk_res_update(void) {
             const int was_upg = (R.slots[top[i]].state == OSK_RES_RESIDENT && type == OSK_RES_TEXTURE);
             int r = issue(top[i], &evictions_left);
             if (r == 0) {
+#ifdef OSK_CTR
+                /* A large pending body can leave room for several smaller
+                 * parts. Only try the remaining bounded top-K candidates. */
+                if ((R.slots[top[i]].flags & F_ACTOR) && ++actor_stalls < 4) continue;
+#endif
                 blocked |= 1u << type;
                 if (was_upg) R.upg_stall_frame = R.frame + 1u;
             }

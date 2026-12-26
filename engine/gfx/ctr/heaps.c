@@ -1,6 +1,6 @@
 // Heap layout for both 3DSX/64MB and CIA New3DS extended memory (178MB).
 // libctru's default split asks for a ~146MB application heap in 178MB mode,
-// which exceeds the 128MB heap VA window on 3DS and Azahar. Reserve 76 MiB
+// which exceeds the 128MB heap VA window on 3DS and Azahar. Reserve 77 MiB
 // for 1.1.1's quest tables, stance clips and menu VM; give the rest to the
 // linear heap used by textures and GPU-resident buffers.
 #include <3ds.h>
@@ -34,7 +34,7 @@ void __system_allocateHeaps(void) {
     svcCloseHandle(reslimit);
     u32 remaining = (u32)(maxCommit - currentCommit) & ~0xFFFu;
     if (remaining >= 150 * MB) {
-        __ctru_heap_size = 76 * MB;
+        __ctru_heap_size = 77 * MB;
         __ctru_linear_heap_size = (remaining - __ctru_heap_size) & ~0xFFFu;
         if (__ctru_linear_heap_size > 120 * MB) {
             __ctru_linear_heap_size = 120 * MB;

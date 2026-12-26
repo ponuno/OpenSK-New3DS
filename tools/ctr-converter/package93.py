@@ -19,7 +19,8 @@ for src in (*(Path(__file__).with_name(n) for n in ("options95.py","cache95.py",
             Path(__file__).with_name("world95.py"),Path(__file__).with_name("skin95.py"),
             Path(__file__).with_name("fx95.py"),
             root/"tools/oskc/skyline.py",root/"tools/oskc/ridges.py",
-            *(ctr/n for n in ("pack93.py","title93.py","title_dragon93.py","index58.py","hud95.py"))):
+            *(ctr/n for n in ("pack93.py","title93.py","title_dragon93.py","index58.py","hud95.py",
+                              "magic88.py","panels88.py","radar88.py"))):
     shutil.copyfile(src,scripts/src.name)
 for src in [*(root/"tools/oskc/lists").glob("*.txt"),
             root/"build/loading93/list_maps58.txt",root/"build/ctr93/work/magicfx/placed_new.raw"]:

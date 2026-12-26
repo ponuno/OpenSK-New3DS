@@ -415,8 +415,30 @@ static int pick_slot(OskAudio *a, u8 priority)
     return victim;
 }
 
+#ifdef OSK_CTR
+/* Only the game thread starts voices and reads this diagnostic. */
+static const char *reason108;
+static OskVoice watch108[OSK_AUDIO_VOICES];
+static f32 gain108[OSK_AUDIO_VOICES], level108[OSK_AUDIO_VOICES];
+void osk_audio_trace108(const char *event, OskVoice voice)
+{
+    u32 i;
+    OskGameVoice *g = lookup(voice, &i);
+    OSK_LOGI("CTR108 sound %s voice %u %s", event, (unsigned)voice, voice ? "queued" : reason108 ? reason108 : "missing");
+    if (g) {
+        watch108[i] = voice;
+        atomic_store_explicit(&osk_audio_state->trace_gen108[i], g->gen, memory_order_relaxed);
+        gain108[i] = g->sent_volume;
+        level108[i] = 0;
+    }
+}
+#define REASON108(s) (reason108 = (s))
+#else
+#define REASON108(s) ((void)0)
+#endif
 OskVoice osk_audio_play(u64 key, const OskPlayParams *params)
 {
+    REASON108("missing clip");
     OskAudio *a = osk_audio_state;
     if (!a)
         return 0;
@@ -458,6 +480,7 @@ OskVoice osk_audio_play(u64 key, const OskPlayParams *params)
         heard *= att;
     }
     if (p.positional && p.loop == 0 && heard <= 0.0f) {
+        REASON108("out of range");
         atomic_fetch_add(&a->rejected, 1);
         return 0;
     }
@@ -465,6 +488,7 @@ OskVoice osk_audio_play(u64 key, const OskPlayParams *params)
     /* Check the queue first (2 slots when occluded LPF follows START) so no cache reference or stream slot can leak. */
     const u32 need_slots = (lpf < 0.999f) ? 2u : 1u;
     if (atomic_load(&a->qhead) - atomic_load(&a->qtail) + need_slots > OSK_AUDIO_QUEUE) {
+        REASON108("queue full");
         atomic_fetch_add(&a->dropped, 1);
         return 0;
     }
@@ -478,6 +502,7 @@ OskVoice osk_audio_play(u64 key, const OskPlayParams *params)
             /* Every stream is taken (music crossfade, beds): a sound of moderate size, such as a long voice
              * line, plays from memory rather than not at all. */
             if (p.category == OSK_SCAT_MUSIC || e->size / 4u > a->cfg.stream_threshold) {
+                REASON108("streams busy");
                 atomic_fetch_add(&a->rejected, 1);
                 return 0;
             }
@@ -486,6 +511,7 @@ OskVoice osk_audio_play(u64 key, const OskPlayParams *params)
     }
     int slot = pick_slot(a, p.priority);
     if (slot < 0) {
+        REASON108("no voice slot");
         atomic_fetch_add(&a->rejected, 1);
         return 0;
     }
@@ -504,6 +530,7 @@ OskVoice osk_audio_play(u64 key, const OskPlayParams *params)
     } else {
         cache_slot = cache_get(a, key, e, pak);
         if (cache_slot < 0) {
+            REASON108("cache full");
             atomic_fetch_add(&a->rejected, 1);
             return 0;
         }
@@ -951,6 +978,21 @@ void osk_audio_update(const OskAudioListener *listener)
                 send_stop(a, i);
             send_gain(a, i);
         }
+#ifdef OSK_CTR
+    for (u32 i = 0; i < OSK_AUDIO_VOICES; i++) if (watch108[i]) {
+        u32 slot;
+        OskGameVoice *g = lookup(watch108[i], &slot);
+        if (!g) {
+            OSK_LOGI("CTR108 sound end %u max gain %.5f PCM peak %.4f replaced %d",
+                     (unsigned)watch108[i], gain108[i], level108[i], a->game[i].gen != (watch108[i] >> 8));
+            watch108[i] = 0;
+        } else {
+            if (g->sent_volume > gain108[i]) gain108[i] = g->sent_volume;
+            f32 peak = osk_audio_voice_level(watch108[i]);
+            if (peak > level108[i]) level108[i] = peak;
+        }
+    }
+#endif
 }
 
 void osk_audio_set_master_volume(f32 v)
@@ -1149,6 +1191,7 @@ OskVoice osk_audio_play_desc(const OskSoundDesc *d, const f32 pos[3], f32 volume
 
 OskVoice osk_audio_play_desc_ex(const OskSoundDesc *d, const f32 pos[3], f32 volume, f32 fade_in)
 {
+    REASON108("empty descriptor");
     OskAudio *a = osk_audio_state;
     if (!a || !a->bank || !d || !d->file_count)
         return 0;

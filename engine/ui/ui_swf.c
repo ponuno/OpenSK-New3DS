@@ -1,5 +1,6 @@
 /* See ui_swf.h. One movie at a time. It loads in slices while the blurred world is already on screen, its pictures go to
  * the GPU once and only the tables and scripts stay in memory. */
+#include "core/letters.h"
 #include "ui/ui_swf.h"
 
 #include <math.h>
@@ -244,6 +245,7 @@ static void close_movie(void) {
 }
 
 #ifdef OSK_CTR
+static void *ctr_letters_file;
 void osk_ui_swf_shutdown(void) {
     close_movie();
     osk_ui_titles(0);
@@ -252,6 +254,9 @@ void osk_ui_swf_shutdown(void) {
         s_swf_scratch = NULL;
     }
     L.ready = 0;
+    osk_letters_moved(NULL);
+    free(ctr_letters_file);
+    ctr_letters_file = NULL;
 }
 #endif
 
@@ -307,10 +312,9 @@ static int pictures(u8 **pak, u32 size, int *img, u32 *nimg, int *pak_linear) {
             kind = code ? 1 : 0;
         }
         if (!code) {
-            release_pak(*pak, source);
-            *pak = NULL;
-            *pak_linear = 0;
-            return 0;
+            /* Compaction is optional. Keep the full image and its ownership
+               kind: swf_open() still receives the original M.size buffer. */
+            return 1;
         }
         memcpy(code, *pak, kept);
         release_pak(*pak, source);
@@ -322,6 +326,47 @@ static int pictures(u8 **pak, u32 size, int *img, u32 *nimg, int *pak_linear) {
     u8 *code = realloc(*pak, h[20]);
     if (code) *pak = code;
     return 1;
+}
+static int (*s_letters_up)(const SwfImage *im);
+#ifdef OSK_CTR
+static int ctr_letter_ids[OSK_LETTERS_PAGES], ctr_letter_count;
+#endif
+static int letters_page(const void *px, u32 w, u32 h) {
+    const SwfImage im = {w, h, 3, px};
+    int id = s_letters_up(&im);
+#ifdef OSK_CTR
+    if (id > 0) ctr_letter_ids[ctr_letter_count++] = id;
+#endif
+    return id;
+}
+void osk_ui_letters_load(const char *root, int (*image)(const SwfImage *im)) {
+    OskFile f;
+    char path[300];
+    snprintf(path, sizeof path, "%sletters.osk", root ? root : "");
+    if (osk_letters_there() || osk_file_open(&f, path) != OSK_OK) return;
+    const u64 size = osk_file_size(&f);
+    u8 *b = size >= sizeof(OskLettersFile) && size <= 24u << 20 ? malloc((size_t)size) : NULL;
+    const int whole = b && osk_file_read_at(&f, 0, b, (size_t)size) == (s64)size;
+    osk_file_close(&f);
+    s_letters_up = image;
+#ifdef OSK_CTR
+    ctr_letter_count = 0;
+#endif
+    if (!whole || osk_letters_open(b, (u32)size, letters_page)) {
+#ifdef OSK_CTR
+        while (ctr_letter_count) L.host.image_free(ctr_letter_ids[--ctr_letter_count]);
+#endif
+        OSK_LOGW("letters: %s is no good (%u bytes)", path, (unsigned)size);
+        free(b);
+        return;
+    }
+    const OskLettersFile *h = (const OskLettersFile *)(const void *)b;
+    OSK_LOGI("letters: %u letters, %u pages, %u KB", (unsigned)h->count, (unsigned)h->page_count, (unsigned)((size - h->pages_off) >> 10));
+    u8 *compact = realloc(b, h->pages_off); /* the GPU has the rest */
+    if (compact) osk_letters_moved(compact);
+#ifdef OSK_CTR
+    ctr_letters_file = compact ? compact : b;
+#endif
 }
 int ui_swf_side_open(SwfSide *s, const char *name, SwfExt ext) {
     OskFile f;
@@ -459,7 +504,7 @@ static void emit(void *user, const SwfQuad *q) {
         if (s_picture > 0) L.host.poly(s_picture, q);
         return;
     }
-    L.host.poly(q->img >= 0 && (u32)q->img < M.nimg ? M.img[q->img] : 0, q);
+    L.host.poly(ui_swf_quad_image(q, M.img, M.nimg), q);
 }
 int osk_ui_swf_draw(void) {
     const OskUiScreen s = on_screen();

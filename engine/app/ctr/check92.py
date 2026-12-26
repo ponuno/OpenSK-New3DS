@@ -28,6 +28,7 @@ if len(sys.argv)>1:
             assert path.stat().st_mtime_ns>=start,path
 log = (sd / "OpenSK93.txt").read_text(encoding="utf-8", errors="replace")
 assert re.search(r"CTR93 exit saves and UI released.*CTR91 engine released heap.*CTR91 shutdown heap.*CTR93 exit graphics released",log,re.S),"incomplete shutdown"
+assert re.search(r"CTR91 shutdown heap[^\r\n]*failures 0",log),"allocation failures during shutdown"
 assert "CTR93 modal choice 1 journal restored" in log,"modal did not return selected answer"
 assert "CTR93 save roundtrip PASS" in log,"save/load roundtrip did not pass"
 assert "CTR93 settings persist PASS" in log,"settings roundtrip failed"
@@ -62,6 +63,11 @@ assert "audio: cannot open" not in log and "menu: no sound" not in log
 assert "audio: no memory" not in log and "CTR bulk alloc failed" not in log
 close = re.search(r"CTR audio close writes (\d+) dropped (\d+)", log)
 assert close and int(close[1]) > 1000 and int(close[2]) == 0, close
+assert re.search(r"CTR audio close writes \d+ dropped 0 drained 0\b", log)
+channels = re.search(r"CTR96 DSP music blocks (\d+) drained (\d+) ambient (\d+) sfx (\d+) speech (\d+) ui (\d+) peak (\d+)", log)
+if channels:
+    assert int(channels[2]) == 0 and 0 < int(channels[7]) <= 10, channels[0]
+    print(channels[0])
 assert {"walk", "play", "end"} <= {re.search(r"CTR91 audio (\w+)", l)[1] for l in log.splitlines() if "CTR91 audio " in l}
 for line in [l for l in log.splitlines() if "CTR91 audio " in l]:
     assert "underruns 0" in line and "errors 0" in line and "loads 0" in line, line
@@ -145,10 +151,14 @@ for name in ("walk", "lucan", "return", "stable", "remote"):
         moving=sum(diff.histogram()[12:])
         assert moving>100, f"equipment appears frozen: {moving} changed pixels"
         print("equipment motion pixels",moving)
-    previous = Image.open(f"build/ctr-shared/{name}91.png").convert("RGB")
-    mae = ImageStat.Stat(ImageChops.difference(image, previous)).mean
-    assert sum(mae)/3 < 45, (name, mae)
-    print(f"{name}92 vs 91 RGB MAE R {mae[0]:.2f} G {mae[1]:.2f} B {mae[2]:.2f} RGB {sum(mae)/3:.2f}")
+    previous_path = Path(f"build/ctr-shared/{name}91.png")
+    if previous_path.is_file():
+        previous = Image.open(previous_path).convert("RGB")
+        mae = ImageStat.Stat(ImageChops.difference(image, previous)).mean
+        assert sum(mae)/3 < 45, (name, mae)
+        print(f"{name}92 vs 91 RGB MAE R {mae[0]:.2f} G {mae[1]:.2f} B {mae[2]:.2f} RGB {sum(mae)/3:.2f}")
+    else:
+        print(f"{name}92: historical {name}91.png unavailable; MAE comparison skipped")
 print("CTR92 route and two remote regions OK")
 pose=re.search(r"CTR93 Lucan pose samples (\d+) changed (\d+) peak bones (\d+)/(\d+) meshes (\d+) unmapped (\d+)",log)
 assert pose and int(pose[2])>=10 and int(pose[3])>=2 and int(pose[5]),"Lucan pose did not animate"
@@ -217,6 +227,10 @@ armor.save("build/ctr-shared/armor92.png")
 for tab in (2,3):
     names=re.findall(rf"CTR91 card {tab} step \d+ (.+)",log)
     assert len(names)==3 and names[0]==names[2]!=names[1],names
+assert "CTR95 skills sky ready 1" in log, "skill constellations did not load"
+map3d=re.search(r"CTR93 map 3D ([1-9]\d*) triangles (\d+) KiB",log)
+assert map3d, "3D map mesh was not built"
+print(map3d[0])
 for i,menu in enumerate(("statsmenu","magicmenu","inventorymenu","map","quest_journal")):
     record=re.search(rf"CTR91 menu {i+1} movie (\d+) vertices (\d+)",log)
     assert record and record[1]=="1" and int(record[2])>6,menu

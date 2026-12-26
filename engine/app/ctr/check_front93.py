@@ -82,6 +82,7 @@ def main():
     for needle in (
         "CTR93 F isolated config sdmc:/3ds/OpenSK58/settings93_test.cfg",
         "CTR93 F page main",
+        "CTR93 F wide default 0 hint 1",
         "CTR93 F page settings wide 0 music 5",
         "CTR93 F page controls",
         "CTR93 F persistence loaded 1 match 1 wide 0 music 5",
@@ -104,6 +105,7 @@ def main():
     assert cfg.get("effects") == "10", cfg
     assert cfg.get("voice") == "10", cfg
     assert cfg.get("look_pct") == "100" and cfg.get("fps") == "0",cfg
+    assert cfg.get("subtitles") == "0",cfg
 
     OUT.mkdir(parents=True, exist_ok=True)
     tops, bots = {}, {}

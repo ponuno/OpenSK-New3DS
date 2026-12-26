@@ -31,11 +31,13 @@ static void buffers(RwVertex *v,float *uv) {
     BufInfo_Add(buf,uv,8,1,2);
 }
 #define HZ_APP
+#define HZ_CACHE111
 #define bind_program(program,matrix_) C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,screen.matrix,matrix_)
 static u32 ctr_horizon_fog=0xffe3cbae;
 #define HORIZON_FOG_COLOR ctr_horizon_fog
 #define horizon_free horizon_free_test37
 #include "gfx/ctr/horizon.inc"
+#undef HZ_CACHE111
 #undef horizon_free
 #undef HORIZON_FOG_COLOR
 #undef bind_program
@@ -62,9 +64,23 @@ static bool backdrop(C3D_Tex *tex,const char *name,int w,int h) {
     C3D_TexSetFilter(tex,GPU_LINEAR,GPU_LINEAR);
     C3D_TexSetWrap(tex,GPU_REPEAT,GPU_REPEAT);
     C3D_TexFlush(tex);
+    /* A fixed, frequently sampled 1 MiB image. Copy once outside the frame;
+     * leave room for both Wide targets and fall back on fragmentation. */
+    if (vram111 && tex==&clouds && vramSpaceFree()>=tex->size+2560u*1024) {
+        C3D_Tex local={0};
+        if (C3D_TexInitVRAM(&local,w,h,GPU_RGB565)) {
+            C3D_TexUpload(&local,tex->data);
+            C3D_TexSetFilter(&local,GPU_LINEAR,GPU_LINEAR);
+            C3D_TexDelete(tex);
+            *tex=local;
+            clouds_in_vram111=true;
+            OSK_LOGI("CTR111 clouds in VRAM %u KiB",(unsigned)tex->size/1024);
+        }
+    }
     return true;
 }
 static bool exterior_init(void) {
+    clouds_in_vram111=false;
     fx=linearAlloc(sizeof *fx);
     if (!fx || !horizon_load()) return false;
     if (!backdrop(&hz_colour,"ridge74.bin",1024,1024) ||
@@ -104,7 +120,7 @@ static void exterior_draw(const OskAppFrame *f,const C3D_Mtx *view,const C3D_Mtx
     rw_origin_x=pack.origin_cx*4096.f; rw_origin_y=pack.origin_cy*4096.f;
     cur_region=(pack.origin_cy+256)*1024+pack.origin_cx+256;
     calls=triangles=0;
-    draw_horizon(&cam,true,true);
+    if (omit107!=NO_HORIZON107) draw_horizon(&cam,true,true);
     sky_frames++; tree_cards+=hz_trees; building_cards+=hz_buildings;
     C3D_TexEnv *env=C3D_GetTexEnv(0);
     C3D_TexEnvInit(env);
@@ -140,7 +156,7 @@ static void river_draw(const OskAppFrame *f) {
     wet_cells+=n;
     GSPGPU_FlushDataCache(fx->water,n*81*sizeof(RwVertex));
     GSPGPU_FlushDataCache(fx->water_uv,n*162*sizeof(float));
-    C3D_TexBind(0,&water_tex);
+    if (omit107!=NO_TEXTURE107) C3D_TexBind(0,&water_tex);
     C3D_AlphaTest(false,GPU_ALWAYS,0);
     C3D_DepthTest(true,GPU_GREATER,GPU_WRITE_COLOR);
     C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_SRC_ALPHA,GPU_ONE_MINUS_SRC_ALPHA,GPU_ONE,GPU_ZERO);

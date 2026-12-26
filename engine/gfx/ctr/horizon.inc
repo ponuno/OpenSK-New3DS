@@ -32,7 +32,13 @@ static int hz_page=-1;
 static unsigned hz_tile;
 #endif
 
+#ifdef HZ_CACHE111
+#include "horizon111.inc"
+#endif
 static void horizon_free(void) {
+#ifdef HZ_CACHE111
+    hz111.valid=false;
+#endif
     hz_region=-1;
     if (hz_colour.data) C3D_TexDelete(&hz_colour);
     if (hz_land_uv) linearFree(hz_land_uv);
@@ -373,12 +379,24 @@ static void draw_horizon(const Camera *cam,bool maps,bool draw_cards) {
 #endif
     int bx=(int)floorf(cam->eye.x/HZ_BIN_SIZE)-HZ_X0/8;
     int by=(int)floorf(cam->eye.y/HZ_BIN_SIZE)-HZ_Y0/8;
+#ifdef HZ_CACHE111
+    bool cached111=horizon111 && hz_candidates111(cam->eye.x,cam->eye.y,bx,by);
+#endif
     int n=0,large=0;
     for (int ring=0;ring<=3 && n<HZ_BATCH;++ring)
     for (int j=by-ring;j<=by+ring;++j) for (int i=bx-ring;i<=bx+ring;++i) {
         if (i<0 || j<0 || i>=HZ_BINS_X || j>=HZ_BINS_Y ||
             (abs(i-bx)!=ring && abs(j-by)!=ring)) continue;
+#ifdef HZ_CACHE111
+        unsigned b111=(j-by+3)*7+i-bx+3;
+        unsigned at111=cached111?hz111.first[b111]:0;
+        unsigned end111=cached111?hz111.first[b111+1]:0;
+        for (int k=cached111?(at111<end111?(int)hz111.refs[at111++]:-1):hz_heads[j][i];
+             k>=0 && n<HZ_BATCH;
+             k=cached111?(at111<end111?(int)hz111.refs[at111++]:-1):hz_next[k]) {
+#else
         for (int k=hz_heads[j][i];k>=0 && n<HZ_BATCH;k=hz_next[k]) {
+#endif
             const HzRef *r=hz_refs+k;
             float dx=cam->eye.x-r->x,dy=cam->eye.y-r->y,dz=cam->eye.z-r->z;
             float d2=dx*dx+dy*dy;
@@ -387,6 +405,9 @@ static void draw_horizon(const Camera *cam,bool maps,bool draw_cards) {
             // Use the unpadded sphere, so changing page resolution doesn't
             // change bands. Keep small silhouettes out of the distant batch.
             float radius=hz_tile?r->radius:r->radius*(r->model<HZ_LARGE?62.f/64:30.f/32);
+            // Tiny props and shrubs only appear as real meshes. Keep the
+            // remaining silhouettes distant and limit their angular size.
+            if (radius<160.f || d2<2800.f*2800.f || d2<16.f*radius*radius) continue;
             if (hz_tile && ((radius<160 && d2>8000.f*8000.f) ||
                             (radius<300 && d2>11000.f*11000.f) ||
                             (radius<480 && d2>16000.f*16000.f))) continue;
@@ -410,8 +431,6 @@ static void draw_horizon(const Camera *cam,bool maps,bool draw_cards) {
             }
             bridge->last=(epoch<<1)|present;
             if (present) { lod_matched++; continue; }
-            // Do not put a camera-facing plane through the player.
-            if (d2<radius*radius*.36f) continue;
             if (d2<(5800+r->radius)*(5800+r->radius)) lod_fallback++;
             int slot=(hz_crops?near_card:r->model>=HZ_LARGE)?HZ_BATCH-1-(n-large):large++;
 #else

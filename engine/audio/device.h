@@ -11,4 +11,12 @@ int osk_audio_device_open(u32 grain);
 int osk_audio_device_write(const s16 *buf);
 void osk_audio_device_close(void);
 
+#ifdef OSK_CTR
+#include <stdbool.h>
+/* Source-rate stereo channels, staged by the mixer before device_write. */
+extern bool ctr_dsp_enabled;
+bool ctr_dsp_voice(u32 slot, u32 category, u32 rate, const s16 *left, const s16 *right,
+                   u32 count, u32 frames, s32 l0, s32 l1, s32 r0, s32 r1);
+#endif
+
 #endif

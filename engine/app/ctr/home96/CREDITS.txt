@@ -1,0 +1,10 @@
+OpenSK: Skyrim — HOME Menu
+
+"Skyrim logo" by saliam (https://sketchfab.com/saliam0899)
+https://sketchfab.com/3d-models/skyrim-logo-ba0828255db145a395cb170ef7d5378e
+Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/
+Changes: converted GLB geometry to CGFX as a raised, left-facing emblem,
+scaled and deepened it, baked lighting into a steel palette, added an
+extruded bevelled "OpenSK" wordmark, and removed the backdrop so the banner
+is a transparent silhouette. The embedded BCWAV is a silent placeholder
+(no music).

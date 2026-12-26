@@ -544,9 +544,27 @@ static void rig_stance_prewarm(BRig *r, u32 stance, const char *dir, const char 
     }
 }
 
-/* Switch active stance clips from cache in ~1 us (zero disk I/O after first load / boot prewarm). */
+#ifdef OSK_CTR
+static void rig_trim_stances(BRig *r, u32 stance) {
+    /* A menu can change its selection repeatedly before the simulation
+       applies it. Keep the currently bound descriptors alive until then. */
+    for (u32 st = 1; st <= STANCE_BLADES; st++) {
+        BStanceCache *old = &r->stances[st];
+        if (st == stance || st == B.clip_set || st == OSK_STANCE_FISTS || !old->loaded) continue;
+        for (u32 k = 0; k < SC_COUNT; k++) {
+            B.tracked -= old->size[k];
+            free(old->mem[k]);
+        }
+        memset(old, 0, sizeof *old);
+    }
+}
+#endif
+
 static void rig_stance(BRig *r, u32 stance, const char *dir, const char *const names[SC_COUNT]) {
     if (!r->ok || stance > STANCE_BLADES) return;
+#ifdef OSK_CTR
+    rig_trim_stances(r, stance);
+#endif
     if (!r->stances[stance].loaded) rig_stance_prewarm(r, stance, dir, names);
     const BStanceCache *sc = &r->stances[stance];
     for (u32 k = 0; k < SC_COUNT; k++) {
@@ -1081,11 +1099,16 @@ OskResult osk_body_init(const OskBodyConfig *cfg) {
     B.st.ok1 = (u32)B.r1.ok;
     if (B.r3.ok) {
         rig_meshes(&B.r3, cfg->meshes_3rd ? cfg->meshes_3rd : kMeshes3);
-        /* Prewarm ALL weapon stances + magic clips + early-game armor skin headers behind boot splash -> zero 75-150ms equip hitches! */
+#ifdef OSK_CTR
+        rig_stance_prewarm(&B.r3, OSK_STANCE_FISTS, kDir3, kStance3[OSK_STANCE_FISTS]);
+#else
         for (u32 st = 1; st <= STANCE_BLADES; st++)
             rig_stance_prewarm(&B.r3, st, kDir3, kStance3[st]);
+#endif
         rig_extra_load(&B.r3, kDir3, kExtra[0]);
+#ifndef OSK_CTR
         rig_magic_ensure(&B.r3, kDir3, 0);
+#endif
         static const char *const kPre3[] = {
             "meshes/clothes/prisoner/prisonerclothes_1.nif", "meshes/clothes/prisoner/prisonershoes_1.nif",
             "meshes/clothes/prisoner/prisonercuffs_1.nif", "meshes/actors/character/character assets/malebody_1.nif",
@@ -1102,10 +1125,16 @@ OskResult osk_body_init(const OskBodyConfig *cfg) {
     }
     if (B.r1.ok) {
         rig_meshes(&B.r1, cfg->meshes_1st ? cfg->meshes_1st : kMeshes1);
+#ifdef OSK_CTR
+        rig_stance_prewarm(&B.r1, OSK_STANCE_FISTS, kDir1, kStance1[OSK_STANCE_FISTS]);
+#else
         for (u32 st = 1; st <= STANCE_BLADES; st++)
             rig_stance_prewarm(&B.r1, st, kDir1, kStance1[st]);
+#endif
         rig_extra_load(&B.r1, kDir1, kExtra[1]);
+#ifndef OSK_CTR
         rig_magic_ensure(&B.r1, kDir1, 1);
+#endif
         static const char *const kPre1[] = {
             "meshes/clothes/prisoner/1stpersonprisonerclothes_1.nif", "meshes/clothes/prisoner/prisonercuffs_1.nif",
             "meshes/actors/character/character assets/1stpersonmalebody_1.nif",
@@ -1119,10 +1148,12 @@ OskResult osk_body_init(const OskBodyConfig *cfg) {
     static_load(&B.weapon, cfg->weapon_mesh);
     static_load(&B.shield, cfg->shield_mesh);
     osk_mem_track(OSK_MEM_ACTORS, (ptrdiff_t)B.tracked);
+#ifndef OSK_CTR
     /* Prewarm 1P+3P magic clips after initial mem_track (rig_magic_ensure tracks its own delta): removes the ~507 ms
      * synchronous I/O freeze on the first spell equip in gameplay (112 clips from player_anims.osk / anims.osk). */
     if (B.r1.ok) rig_magic_ensure(&B.r1, kDir1, 1);
     if (B.r3.ok) rig_magic_ensure(&B.r3, kDir3, 0);
+#endif
     B.ok = B.r3.ok || B.r1.ok;
     B.last_action = OSK_BODY_ACT_COUNT;
     B.mag_node[0] = B.mag_node[1] = -1;
@@ -1215,6 +1246,28 @@ static u32 rig_set(BRig *r, const u64 *keys, u32 n) {
     return loaded;
 }
 
+static u32 stance_set(u32 stance, int blade_left) {
+    return blade_left && (stance == OSK_STANCE_1H || stance == OSK_STANCE_FISTS) ? STANCE_BLADES : stance;
+}
+
+#ifdef OSK_CTR
+void osk_body_prepare_menu_clips(u32 weapon, u32 offhand, int left_weapon, int scroll) {
+    if (!B.ok) return;
+    const u32 set = stance_set(osk_body_stance_of(weapon, weapon != 8),
+                               offhand != 8 && (offhand || left_weapon));
+    const size_t before = B.tracked;
+    rig_trim_stances(&B.r3, set);
+    rig_trim_stances(&B.r1, set);
+    rig_stance_prewarm(&B.r3, set, kDir3, kStance3[set]);
+    rig_stance_prewarm(&B.r1, set, kDir1, kStance1[set]);
+    osk_mem_track(OSK_MEM_ACTORS, (ptrdiff_t)B.tracked - (ptrdiff_t)before);
+    if (weapon == 8 || offhand == 8 || scroll) {
+        rig_magic_ensure(&B.r1, kDir1, 1);
+        rig_magic_ensure(&B.r3, kDir3, 0);
+    }
+}
+#endif
+
 void osk_body_set_equipment(const OskBodyEquip *e) {
     if (!B.ok || !e) return;
     size_t before = B.tracked;
@@ -1235,7 +1288,7 @@ void osk_body_set_equipment(const OskBodyEquip *e) {
     BH.blade_l = e->offhand_anim != 8 && (e->offhand_anim || e->offhand_key);
     const u32 stance = osk_body_stance_of(e->weapon_anim, (e->weapon_key != 0 || e->weapon_anim) && e->weapon_anim != 8); /* (a staff: as a spell) */
     B.stance = stance;
-    const u32 set = BH.blade_l && (stance == OSK_STANCE_1H || stance == OSK_STANCE_FISTS) ? STANCE_BLADES : stance;
+    const u32 set = stance_set(stance, BH.blade_l);
     if (set != B.clip_set) {
         B.clip_set = set;
         rig_stance(&B.r3, set, kDir3, kStance3[set]);

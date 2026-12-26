@@ -628,6 +628,16 @@ struct OskQuestSys {
 enum { QCLK_YEAR = 0, QCLK_MONTH, QCLK_DAY, QCLK_HOUR, QCLK_DAYS_PASSED, QCLK_TIMESCALE };
 
 /* table helpers */
+static inline int ai_slot_of(const OskQuestSys *qs, u32 ref) {
+    if (!ref) return -1;
+    u32 h = (ref * 2654435761u) >> 24;
+    for (u32 step = 0; step < 256u; step++) {
+        u8 v = qs->ai_hash[(h + step) & 255u];
+        if (!v) return -1;
+        if (qs->ai_ref[v - 1u] == ref) return (int)(v - 1u);
+    }
+    return -1;
+}
 static inline const u32 *osk_q_list(const void *tab, OskRecList l, u32 w) { return osk_rec_list(tab, l, w); }
 int osk_q_index(const OskQuestSys *qs, u32 quest);  /* row index or -1 */
 const char *osk_q_str(const OskQuestSys *qs, u32 off);

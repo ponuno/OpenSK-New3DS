@@ -4,15 +4,17 @@ OpenSK 3DS — converter for Windows 10 and 11 (x64)
 2. If the game is not found automatically, select the Skyrim (2011)
    folder or its Data subfolder. Special Edition is not supported.
 3. Select a quality profile (Balanced by default), text and optional voices.
-   Voice conversion requires an installed voice archive and bin\ffmpeg.exe.
-   Choose a separate folder on your computer and click "Convert".
+   Sounds, music and soundscape require bin\ffmpeg.exe; dialogue also requires
+   an installed voice archive. Choose a separate folder and click "Convert".
    Allow space for the output, temporary files and the conversion cache.
    To resume an interrupted conversion, select the same output folder.
 4. When finished, copy the contents of OpenSK58 to 3ds\OpenSK58
    on the memory card with the port installed. Keep a backup.
 
 This exports the Skyrim.esm + Update.esm world and interiors, including geometry,
-terrain, physics, navigation and CTR textures. Use a matching port build.
+terrain, physics, navigation, CTR textures, menu and magic models, sounds, music,
+soundscape, the gameplay HUD and the illustrated bottom-screen panels and radar.
+Use a matching port build.
 DLC, mods and a CIA are not included. Source data comes from
 your own copy of Skyrim. The converter reads Skyrim_*.strings in Data\Strings.
 It prefers an installed sLanguage from Skyrim.ini (game folder, Data, then

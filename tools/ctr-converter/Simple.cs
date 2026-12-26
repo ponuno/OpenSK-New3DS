@@ -1257,9 +1257,10 @@ namespace OpenSkPortable
             d["light95"] = "Baking world shading";
             d["skin95"] = "Character detail levels";
             d["fx95"] = "Particle texture atlas";
+            d["audio"] = "Sounds, music and soundscape";
             d["voices"] = "Dialogue audio";
             d["maps"] = "Maps";
-            d["ui"] = "Interface";
+            d["ui"] = "Interface, menus, HUD and bottom-screen art";
             d["package"] = "Export";
             // Fallback names from the older converter.
             d["title"] = "Title screen";

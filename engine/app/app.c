@@ -3088,6 +3088,7 @@ static struct {
     f32 last_blow; /* what the player's last hit took */
     f32 weapon_stagger, offhand_stagger; /* WEAP stagger of what the player has in hand */
     u8 cap_dragon[64];   /* T-CHARS4: capsule i is a dragon (wider engage range) */
+    u8 cap_flies[64];    /* ... and in the air */
     u32 breath_hits;
     u8 swing_hit[64];
     u32 swing_ref[64], swing_n, swing_blow;
@@ -5364,6 +5365,7 @@ static int cb_walled(const f32 a[3], f32 ah, const f32 b[3], f32 bh) {
     }
     return 1;
 }
+#define CB_DRAGON_WIDE 200.f /* a dragon's body, without its wings */
 #define CB_BOW_RANGE 1600.f
 #define CB_ARROW_MESH osk_path_key("meshes/weapons/iron/ironarrowflight.nif")
 static u64 cb_place(void) { return DR.interior ? DR.interior_cell : (u64)DR.cur_world << 32; }
@@ -5427,7 +5429,18 @@ static void cb_named_sound(const char *name, const f32 *at) {
         snprintf(sd, sizeof sd, "%sSD", name);
         d = osk_audio_find_desc_by_name(sd);
     }
-    const OskVoice v = d ? osk_audio_play_desc(d, at, 1.f) : 0;
+    float gain = 1.f;
+#ifdef OSK_CTR
+    /* The distant flaps peak at about 1/4 scale before distance attenuation. */
+    if (!strncmp(name, "NPCDragonWingFlap", 17)) gain = 1.5f;
+#endif
+    const OskVoice v = d ? osk_audio_play_desc(d, at, gain) : 0;
+#ifdef OSK_CTR
+    if (strstr(name, "Dragon") || strstr(name, "Alduin")) {
+        if (d) osk_audio_trace108(name, v);
+        else OSK_LOGW("CTR108 sound missing descriptor %s", name);
+    }
+#endif
 #ifdef OSK_HOST
     if (getenv("OSK_SOUND_TRACE")) OSK_LOGI("sounds: %s%s", name, !d ? " (none)" : v ? "" : " (not played)");
 #endif
@@ -5668,6 +5681,7 @@ static void cb_npc_looses(const OskCombatant *c, u32 i, const f32 to[3], f32 up)
 typedef struct FxBreath {
     u32 ref;
     u8 frost;
+    OskVoice sound;
     OskArtId fx; /* the stream: its particles and its glow cone (MAGdragonFireGlowLong), app/fx_art.h */
     f32 last, hit_t;
 } FxBreath;
@@ -5798,7 +5812,7 @@ static void fxe_breath_tick(u32 ref, const f32 o[3], const f32 dir[3]) {
     FxBreath *b = NULL, *free_b = NULL;
     for (int i = 0; i < 4; i++) {
         if (FXE.breath[i].ref == ref) { b = &FXE.breath[i]; break; }
-        if (!FXE.breath[i].fx && !free_b) free_b = &FXE.breath[i];
+        if (!FXE.breath[i].fx && !FXE.breath[i].sound && !free_b) free_b = &FXE.breath[i];
     }
     if (!b) {
         if (!free_b) return;
@@ -5817,6 +5831,15 @@ static void fxe_breath_tick(u32 ref, const f32 o[3], const f32 dir[3]) {
         OSK_LOGI("fx: dragon %08x %s breath %s at %.0f %.0f %.0f towards %.2f %.2f %.2f", (unsigned)ref, b->frost ? "frost" : "fire",
                  b->fx ? "started" : "had no room", (double)o[0], (double)o[1], (double)o[2], (double)dir[0], (double)dir[1], (double)dir[2]);
     }
+    /* Dragon-specific fire/frost loops follow the mouth even when the
+     * projectile misses the player. Impact sounds remain at the hit point. */
+    if (!b->sound || !osk_audio_is_playing(b->sound)) {
+        const OskSoundDesc *snd = osk_audio_find_desc(b->frost ? 0x000DAB87u : 0x0003EF56u);
+        b->sound = snd ? osk_audio_play_desc_ex(snd, o, 1.f, .05f) : 0;
+#ifdef OSK_CTR
+        if (b->sound) osk_audio_trace108("dragon breath", b->sound);
+#endif
+    } else osk_audio_set_position(b->sound, o);
     b->last = FXE.clock;
     if (FXE.clock - b->hit_t < 0.2f) return;
     b->hit_t = FXE.clock;
@@ -5958,6 +5981,10 @@ static void fxe_frame_update(f32 dt, const OskFrameView *v) {
     FXE.clock += dt;
     for (int i = 0; i < 4; i++) {
         FxBreath *b = &FXE.breath[i];
+        if (b->sound && FXE.clock - b->last > 0.3f) {
+            osk_audio_stop(b->sound, .15f);
+            b->sound = 0;
+        }
         if (b->fx && FXE.clock - b->last > 0.3f) { /* the exhale ended: no more flames, the last ones fly on, the cone fades */
             osk_art_stop(b->fx);
             b->fx = 0;
@@ -5978,6 +6005,47 @@ static void cb_near(OskCombatant *c, const f32 *to, const f32 *at, f32 radius) {
     c->other_damage = damage, c->other_reach = reach;
     c->close = (u8)near;
     if (getenv("OSK_FIGHT_TRACE")) OSK_LOGI("combat: %08x %s, %.0f damage", (unsigned)c->ref_id, near ? "strikes now" : "shoots again", (double)c->attack.weapon_damage);
+}
+/* Who has a blade and a bow takes the one that suits how far away its target is (osk_combat_arm_pick): the blade for who comes
+ * near, the bow for a dragon overhead. */
+static void cb_picks_arm(OskCombatant *c, u32 i, const f32 to[3], f32 to_radius, f32 dt) {
+    if (c->arms == 1 || c->brawls || c->close) return;
+    const u32 npc = CB.caps[i].id;
+    u32 held[OSK_ACTOR_HELD][4], n = 0, weapon, ammo;
+    const int has = osk_actors_arm(c->ref_id);
+    if (!has) return;
+    if (!c->arms) {
+        OskCombatStyle cs;
+        OskQuestActorStats st;
+        osk_actors_default_combat_style(&cs);
+        (void)app_person_combat_style(c->ref_id, npc, &cs);
+        const int skilled = osk_quest_app_sys() && osk_quest_actor_stats(osk_quest_app_sys(), c->ref_id, npc, &st);
+        c->arms = 1;
+        for (int bow = 0; bow < 2; bow++) {
+            OskRecWeap w;
+            OskRecAmmo am;
+            if (!app_person_arm(c->ref_id, npc, bow, held, &n, &weapon, &ammo) || !osk_rec_lookup_row(&CB.weap, osk_item_base(weapon), &w, sizeof w)) return;
+            f32 damage = (f32)w.damage;
+            if (bow && osk_rec_lookup_row(&CB.ammo, ammo, &am, sizeof am)) damage += am.damage;
+            c->arm_score[bow] = osk_combat_arm_score(damage, skilled ? (f32)st.skill[bow ? 2 : w.anim_type == 5 || w.anim_type == 6 ? 1 : 0] : 0.f, w.speed,
+                                                     bow ? cs.ranged_mult : cs.melee_mult, bow, &CB.gmst);
+            if (!bow) c->arm_reach = (w.reach > 0.f ? w.reach : 1.f) * CB.gmst.combat_distance;
+        }
+        c->arms = 2;
+    }
+    if (c->ranged != (has == OSK_ACTOR_ARM_BOW)) { /* it has changed */
+        c->def.shield = 0, c->def.shield_base_ar = 0.f;
+        cb_arm(c, 1);
+        c->sees = 0;
+        c->arm_think = OSK_ARM_THINK_S;
+    }
+    if ((c->arm_think -= dt) > 0.f) return;
+    c->arm_think = 0.5f; /* [ASSUMED] so often it looks how far away its target is; a weapon taken up stays OSK_ARM_THINK_S */
+    const f32 *p = CB.caps[i].feet, dx = to[0] - p[0], dy = to[1] - p[1], dz = to[2] - p[2];
+    const int bow = osk_combat_arm_pick(c->arm_score, c->arm_reach, CB.caps[i].radius + to_radius, sqrtf(dx * dx + dy * dy + dz * dz), c->ranged);
+    if (bow == c->ranged || !app_person_arm(c->ref_id, npc, bow, held, &n, &weapon, &ammo)) return;
+    if (!osk_actors_rearm(c->ref_id, held, n)) return;
+    OSK_LOGI("combat: %08x takes its %s (%.0f away)", (unsigned)c->ref_id, bow ? "bow" : "blade", (double)sqrtf(dx * dx + dy * dy + dz * dz));
 }
 /* One character's blow lands on another. */
 static int cb_in_strike(const OskCombatant *c, const f32 at[3]);
@@ -6207,6 +6275,11 @@ static void cb_npc_strikes(OskCombatant *c, OskCombatant *t) {
 }
 static f32 cb_strikes_to(void) { return s_mount.active ? A.camera.yaw : A.player.heading; } /* (from the saddle: to where he looks) */
 static int cb_rides(u32 ref) { return s_mount.active && ref == s_mount.horse_ref; } /* the horse under him: no blow or arrow of his own touches it */
+/* A dragon others may go for: one that is about to attack, not one a script leads or has let off. */
+#define CB_DRAGON_FAR 9000.f
+static int cb_dragon_fights(OskQuestSys *qs, const OskCombatant *d) {
+    return (d->flags & OSK_CBT_F_HOSTILE) && !osk_quest_combat_stopped(qs, d->ref_id) && !osk_quest_ignores_combat(qs, d->ref_id);
+}
 /* Looks for someone to fight, as the quest system has who attacks whom; a few pairs of actors each frame. */
 static void cb_find_foe(u32 i) {
     OskQuestSys *qs = osk_quest_app_sys();
@@ -6226,7 +6299,8 @@ static void cb_find_foe(u32 i) {
         const int k = cb_cap(c->foe);
         const OskCombatant *t = k >= 0 ? osk_combatant_get(c->foe) : NULL;
         const f32 dx = k >= 0 ? CB.caps[k].feet[0] - p[0] : 0.f, dy = k >= 0 ? CB.caps[k].feet[1] - p[1] : 0.f;
-        if (!t || (t->flags & OSK_CBT_F_DEAD) || dx * dx + dy * dy > 3000.f * 3000.f || osk_quest_actor_bleeding(qs, c->foe)) cb_foe_end(c);
+        const f32 leash = k >= 0 && CB.cap_dragon[k] ? CB_DRAGON_FAR : 3000.f;
+        if (!t || (t->flags & OSK_CBT_F_DEAD) || dx * dx + dy * dy > leash * leash || osk_quest_actor_bleeding(qs, c->foe)) cb_foe_end(c);
         else return;
     }
     f32 best = s_detect.gmst.max_distance * (DR.interior ? 1.f : s_detect.gmst.exterior_dist_mult);
@@ -6236,11 +6310,13 @@ static void cb_find_foe(u32 i) {
     int hunts = 0;
     for (u32 k = 0; k < CB.cap_n && tried < 8; k++) {
         const u32 j = (CB.frame + k) % CB.cap_n;
-        if (j == i || CB.cap_dragon[j]) continue;
+        if (j == i) continue;
+        const int dragon = CB.cap_dragon[j]; /* seen from afar, and as high as it flies */
         const f32 *q = CB.caps[j].feet;
         const f32 dx = q[0] - p[0], dy = q[1] - p[1], d2 = dx * dx + dy * dy;
         const OskCombatant *t = osk_combatant_get(CB.cap_ref[j]);
-        if (!t || (t->flags & OSK_CBT_F_DEAD) || cb_rides(t->ref_id) || d2 >= best || fabsf(q[2] - p[2]) > 1000.f) continue;
+        if (!t || (t->flags & OSK_CBT_F_DEAD) || cb_rides(t->ref_id)) continue;
+        if (dragon ? d2 >= (foe ? best : 8500.f * 8500.f) || c->watch || !cb_dragon_fights(qs, t) : d2 >= best || fabsf(q[2] - p[2]) > 1000.f) continue;
         tried++;
         if (osk_quest_actor_bleeding(qs, t->ref_id)) continue;
         const int hates = c->mood & OSK_MOOD_FRENZY || osk_quest_actors_hostile(qs, c->ref_id, CB.caps[i].id, t->ref_id, CB.caps[j].id);
@@ -6522,6 +6598,7 @@ static void cb_gather(void) { /* A1: capsules come from engine/actor (osk_actors
         c->height = as[i].cap_height;
         c->id = as[i].npc_id;
         CB.cap_dragon[CB.cap_n] = as[i].dragon != 0;
+        CB.cap_flies[CB.cap_n] = as[i].flies;
         OskCombatant *cb = cb_register(as[i].ref_id, as[i].npc_id);
         if (cb && as[i].dead) cb->flags |= OSK_CBT_F_DEAD; /* respawned dead */
         CB.cap_cbt[CB.cap_n] = cb;
@@ -7913,7 +7990,9 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
     for (u32 k = CB.frame % 16u; k < OSK_COMBATANTS_MAX; k += 16u) { /* left behind, through a door or out of the loaded cells: no longer in a fight */
         OskCombatant *c = osk_combatant_at(k);
         OskActorState as;
-        if (!c || !(c->flags & OSK_CBT_F_IN_COMBAT) || cb_cap(c->ref_id) >= 0 || (osk_actors_get_loaded(c->ref_id, &as) && as.loaded)) continue;
+        if (!c || !(c->flags & OSK_CBT_F_IN_COMBAT || c->foe) || cb_cap(c->ref_id) >= 0 || (osk_actors_get_loaded(c->ref_id, &as) && as.loaded)) continue;
+        if (c->foe) cb_foe_end(c); /* (its fight with somebody else) */
+        if (!(c->flags & OSK_CBT_F_IN_COMBAT)) continue;
         c->flags &= ~(u32)OSK_CBT_F_IN_COMBAT;
         c->searches = 0, c->lost_t = c->far_t = 0.f;
         if (!(c->flags & OSK_CBT_F_DEAD)) quest_on_combat(c->ref_id, 0);
@@ -8044,10 +8123,11 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
         if (CB.cap_dragon[i]) { /* a dragon goes for those who fight it: the player only when they hurt it, or when there is no one else */
             f32 near = 5000.f * 5000.f;
             c->foe = 0;
-            for (u32 k = 0; engage && !c->hits_taken && k < CB.cap_n; k++) {
+            const int goes = engage || (alive && !ignore_cbt && c->flags & OSK_CBT_F_HOSTILE); /* (those who fight it are enough) */
+            for (u32 k = 0; goes && !(engage && c->hits_taken) && k < CB.cap_n; k++) {
                 const OskCombatant *o = k == i ? NULL : osk_combatant_get(CB.cap_ref[k]);
                 const f32 ox = CB.caps[k].feet[0] - CB.caps[i].feet[0], oy = CB.caps[k].feet[1] - CB.caps[i].feet[1], o2 = ox * ox + oy * oy;
-                if (o && o->watch == c->ref_id && !(o->flags & OSK_CBT_F_DEAD) && o2 < near) near = o2, c->foe = o->ref_id;
+                if (o && (o->watch == c->ref_id || o->foe == c->ref_id) && !(o->flags & OSK_CBT_F_DEAD) && o2 < near) near = o2, c->foe = o->ref_id;
             }
         }
         const int fk = alive ? cb_cap(c->foe) : -1, wk = alive ? cb_cap(c->watch) : -1;
@@ -8060,8 +8140,11 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
         if (!tg && alive && c->mood & OSK_MOOD_FEAR && d < 3000.f) to = A.player.pos, tg = 1; /* (nobody fights it: from the player) */
         if (!tg && (threat == OSK_THREAT_WAITS || threat == OSK_THREAT_NOW)) to = A.player.pos, tg = 4;
         if (!tg && wk >= 0) to = CB.caps[wk].feet, tg = 3;
+        if ((tg == 1 || tg == 2) && !dragon) cb_picks_arm(c, i, to, tg == 2 ? fminf(CB.caps[fk].radius, CB_DRAGON_WIDE) : 24.f, frozen ? 0.f : dt);
+        if (tg == 2 && CB.cap_flies[fk] && !dragon && !(c->ranged && osk_actors_has_bow(c->ref_id))) tg = 3; /* out of a blade's reach: it waits for it to land */
         if (tg) {
             f32 reach = c->reach * 0.8f + CB.caps[i].radius;
+            if (tg == 2 && CB.cap_dragon[fk]) reach = fminf(reach + CB.caps[fk].radius * 0.8f, 290.f); /* (from its surface; 300 and more is an archer's) */
             if (c->ranged) cb_near(c, to, CB.caps[i].feet, CB.caps[i].radius);
             if (tg >= 3) reach = 1e5f;
             else if (c->ranged && osk_actors_has_bow(c->ref_id)) {
@@ -12642,7 +12725,7 @@ static s32 items_q_add(void *u, u32 container, u32 item, s32 n) {
     OskItemInfo it;
     osk_items_get(item, &it);
     s32 done = n > 0 ? osk_inv_add(osk_inv_player(), item, n, 0) : osk_inv_remove(osk_inv_player(), item, -n);
-    if (done > 0) items_notice(it.name, done, n > 0 ? "Added" : "Removed");
+    if (done > 0 && osk_item_shown(item)) items_notice(it.name, done, n > 0 ? "Added" : "Removed");
     OSK_LOGI("items: script %s %d x %08x (%s) -> player", n > 0 ? "AddItem" : "RemoveItem", (int)(n > 0 ? n : -n),
              (unsigned)item, it.name);
     return done;
@@ -14000,6 +14083,8 @@ static void items_load(const OskSaveImage *img) {
         if (p) OSK_LOGW("items: INVT chunk invalid: starting inventory");
         osk_inv_player_reset(); /* saves made before I1: the G1 starting set */
     }
+    const u32 hidden = osk_loot_drop_hidden();
+    if (hidden) OSK_LOGI("items: %u things nobody can own (a giant's club, a draugr's helmet) left the saved bags", (unsigned)hidden);
     IT.equip_rev = 0; /* re-applied on the next frame */
     memset(&s_bound, 0, sizeof s_bound);
     IT.unlist = 3;    /* frames: the level of the loaded game is known by then */
@@ -14085,7 +14170,12 @@ OskResult osk_app_init(const OskAppConfig *cfg) {
     osk_mem_set_budget(OSK_MEM_TEMP, 4u << 20);
     size_t frame_bytes = 2u << 20;
     A.frame_mem = malloc(frame_bytes * 2);
+#ifdef OSK_CTR
+    /* CTR has its own frame trace; retain only a short generic profiler ring. */
+    size_t prof_bytes = 64u << 10;
+#else
     size_t prof_bytes = 270u * 4096u;
+#endif
     A.prof_mem = malloc(prof_bytes);
     if (!A.frame_mem || !A.prof_mem) { OSK_LOGE("app: heap exhausted at init"); return OSK_ERR_NOMEM; }
     osk_frame_init(A.frame_mem, frame_bytes * 2);

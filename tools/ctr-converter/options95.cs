@@ -11,7 +11,7 @@ namespace OpenSkPortable
     internal sealed partial class PortableForm
     {
         private readonly string[] _profiles = { "Performance", "Balanced", "Quality" };
-        private readonly string[] _stages = { "core", "motion", "actors", "effects", "world", "textures", "light95", "maps", "fx95", "ui", "skin95", "voices" };
+        private readonly string[] _stages = { "core", "motion", "actors", "effects", "world", "textures", "light95", "maps", "fx95", "ui", "skin95", "audio", "voices" };
         private readonly long[,] _estimate = new long[3, 2];
         private readonly Label[] _captions = new Label[4];
         private readonly ComboBox[] _choices = new ComboBox[4];

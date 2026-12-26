@@ -802,6 +802,10 @@ static u32 h_sound(void *user, u32 sndr, const f32 pos[3], int loop) {
         return 0;
     }
     OskVoice v = osk_audio_play_desc(d, pos, 1.f);
+#ifdef OSK_CTR
+    static unsigned traced108;
+    if (traced108++ < 12) osk_audio_trace108("magic", v);
+#endif
     M.sounds_played++;
     if (M.sounds_played <= 24 || (M.sounds_played % 50) == 0)
         OSK_LOGI("magic: sound SNDR %08x%s -> voice %u (play #%u)", (unsigned)sndr, loop ? " (loop)" : "", (unsigned)v,

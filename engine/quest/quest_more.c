@@ -667,9 +667,7 @@ static u32 find_ref(OskQuestSys *qs, int what, u32 form, const f32 at[3], f32 ra
     for (u32 i = 0; i < qs->ref_cap; i++) {
         u32 rf = qs->refs[i].form;
         if (!rf || rf == OSK_PLAYER_REF) continue;
-        int tracked = 0;
-        for (u32 k = 0; k < OSK_Q_AI_MAX && !tracked; k++) tracked = qs->ai_ref[k] == rf;
-        if (!tracked) FIND_TRY(rf);
+        if (ai_slot_of(qs, rf) < 0) FIND_TRY(rf);
     }
     if (qs->t.refl) {
         const OskRecTableHeader *h = (const OskRecTableHeader *)qs->t.refl;
@@ -681,9 +679,7 @@ static u32 find_ref(OskQuestSys *qs, int what, u32 form, const f32 at[3], f32 ra
             if (fabsf(rows[i].pos[0] - at[0]) > radius || fabsf(rows[i].pos[1] - at[1]) > radius ||
                 fabsf(rows[i].pos[2] - at[2]) > radius) continue; /* cheap AABB reject before hash lookup */
             if (keys[i] == OSK_PLAYER_REF || osk_q_ref(qs, keys[i], 0) != NULL) continue; /* already scanned above */
-            int tracked = 0;
-            for (u32 k = 0; what == FIND_ACTOR && k < OSK_Q_AI_MAX && !tracked; k++) tracked = qs->ai_ref[k] == keys[i];
-            if (!tracked) FIND_TRY(keys[i]);
+            if (what != FIND_ACTOR || (keys[i] && ai_slot_of(qs, keys[i]) < 0)) FIND_TRY(keys[i]);
         }
     }
 #undef FIND_TRY

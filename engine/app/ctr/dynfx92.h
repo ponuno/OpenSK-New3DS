@@ -2,8 +2,8 @@
  * effect colour/alpha/falloff rules shared by fire, beams, spell FX and
  * particles on PICA200.
  *
- * PICA has one texture stage, so greyscale-to-palette effects cannot do the
- * dependent palette lookup in the fragment shader.  The palette textures are
+ * The ordinary path uses only unit 0. The Maestro experiment samples a
+ * second texture for vertex-driven RGB ramps. The palette textures are
  * still the original baked maps58 data: we read them from the same package and
  * cache 33 averaged colour rows plus the right-edge alpha (u=1) for each
  * palette.  That preserves per-vertex palette rows (vertex colour red selects
@@ -71,7 +71,7 @@ static const DynPalRamp *dyn_pal_get(u64 key) {
     const typeof(maps[0]) *m = &maps[id];
     u32 bytes = 2u * (u32)m->w * (u32)m->h;
     if (!m->w || !m->h || bytes > sizeof map_scratch96 || map_file.fd < 0) return NULL;
-    if (osk_file_read_at(&map_file, m->offset, map_scratch96, bytes) != (s64)bytes) return NULL;
+    if (m->packed || osk_file_read_at(&map_file, m->stream, map_scratch96, bytes) != (s64)bytes) return NULL;
     r->w = m->w;
     r->h = m->h;
     r->rgb = (u8)(m->rgb != 0);

@@ -1,20 +1,27 @@
 #include "quest/quest.h"
+#include "hud95_state.h"
 static u16 *plates88;
-static FILE *chart88;
+static FILE *chart88,*plates_file88;
+static int plate88_index=-1;
 // A 111-pixel disc can intersect at most two tiles per axis. The low bits
 // of the tile coordinates are distinct for every tile in that window.
 static struct { int tag; u16 px[128*128]; } tiles88[4];
+static struct {
+    int cx,cy;
+    bool valid,plate;
+    u16 pixels[111][111];
+} relief96;
 static void loadplates88(void) {
+    relief96.valid=false;
     chart88=fopen("sdmc:/3ds/OpenSK58/radar88.bin","rb");
     for (int i=0;i<4;i++) tiles88[i].tag=-1;
-    FILE *f=fopen("sdmc:/3ds/OpenSK58/panels88.bin","rb");
-    if (!f) return;
-    plates88=malloc(6*sizeof page83);
-    if (plates88 && fread(plates88,sizeof page83,6,f)!=6) {
-        free(plates88);
-        plates88=NULL;
-    }
-    fclose(f);
+    plates_file88=fopen("sdmc:/3ds/OpenSK58/panels88.bin","rb");
+    if (!plates_file88) return;
+    /* Keep one plate, not all six: the bottom screen changes plates only
+       when the player changes tabs. Linear memory leaves the small normal
+       heap available for menu/SWF allocations. */
+    plates88=linearAlloc(sizeof page83);
+    plate88_index=-1;
 }
 static bool chart_disc88(void) {
     int cx=(int)floorf(scene->map_pos[0]/128)+1792;
@@ -40,7 +47,21 @@ static bool chart_disc88(void) {
     return true;
 }
 static void background88(int i) {
-    if (plates88) memcpy(page83,plates88+i*320*240,sizeof page83);
+    if ((unsigned)i>=6) {
+        rect83(0,0,320,240,ink83);
+        return;
+    }
+    if (plates88 && i!=plate88_index) {
+        if (fseek(plates_file88,(long)i*(long)sizeof page83,SEEK_SET) ||
+            fread(plates88,sizeof page83,1,plates_file88)!=1) {
+            linearFree(plates88); plates88=NULL;
+            fclose(plates_file88); plates_file88=NULL;
+            plate88_index=-1;
+        } else {
+            plate88_index=i;
+        }
+    }
+    if (plates88) memcpy(page83,plates88,sizeof page83);
     else rect83(0,0,320,240,ink83);
 }
 // North stays up. The height field is already resident for the horizon.
@@ -48,6 +69,14 @@ static void background88(int i) {
 static void terrain88(void) {
     int cx=(int)floorf(scene->map_pos[0]/256)-4*HZ_X0;
     int cy=(int)floorf(scene->map_pos[1]/256)-4*HZ_Y0;
+    /* Only the base relief is quantized to 256 world units. Restore
+     * the plate outside the disc too, before drawing the current pins. */
+    if (relief96.valid && relief96.cx==cx && relief96.cy==cy &&
+        relief96.plate==(plates88!=NULL)) {
+        for (int x=0;x<111;x++)
+            memcpy(page83+(105+x)*240+79,relief96.pixels[x],sizeof relief96.pixels[x]);
+        return;
+    }
     for (int x=-55;x<=55;x++) for (int y=-55;y<=55;y++) {
         int rr=x*x+y*y;
         if (rr>55*55) continue;
@@ -67,20 +96,59 @@ static void terrain88(void) {
         }
         page83[(160+x)*240+134-y]=rgb83(col);
     }
+    for (int x=0;x<111;x++)
+        memcpy(relief96.pixels[x],page83+(105+x)*240+79,sizeof relief96.pixels[x]);
+    relief96.cx=cx; relief96.cy=cy;
+    relief96.valid=true; relief96.plate=plates88!=NULL;
 }
 static int units88;
-static void pin88(const float *at,u32 color,bool edge) {
+enum Pin88 { PLACE88, CUSTOM88, QUEST88, DOOR88 };
+static void pin88(const float *at,u32 color,enum Pin88 kind) {
     if (!at) return;
     float dx=(at[0]-scene->map_pos[0])/units88,dy=(scene->map_pos[1]-at[1])/units88;
     float d=dx*dx+dy*dy;
-    if (d>47*47) {
-        if (!edge) return;
-        float s=47/sqrtf(d);
+    bool quest=kind==QUEST88 || kind==DOOR88;
+    if (kind==PLACE88 && d>47*47) return;
+    /* Keep nearby objectives clear of the player arrow. Like the compass,
+       omit a coincident target: there is no direction to point to. */
+    if (quest && d*units88*units88<1.f) return;
+    if (d>47*47 || (quest && d<16*16)) {
+        float s=(d>47*47?47.f:16.f)/sqrtf(d);
         dx*=s; dy*=s;
     }
     int x=160+roundf(dx),y=105+roundf(dy);
-    int r=edge?5:3;
+    if (quest) {
+        /* Solid objective, hollow doorway. Draw spans into the RGB565 page. */
+        for (int j=-5;j<=5;j++) {
+            int r=5-abs(j);
+            rect83(x-r,y+j,2*r+1,1,ink83);
+            if (r) rect83(x-r+1,y+j,2*r-1,1,color);
+            if (kind==DOOR88 && r>=3) rect83(x-1,y+j,3,1,ink83);
+        }
+        return;
+    }
+    int r=kind==CUSTOM88?5:3;
     for (int a=0;a<=r+1;a++) diamond83(x,y,a,a==r || a==1?color:0x101010);
+}
+static void draw_targets88(const OskQuestTarget *targets,u32 count) {
+    /* HUD objective first in the cache, last on screen when pins overlap. */
+    while (count) {
+        const OskQuestTarget *t=&targets[--count];
+        if (!scene->interior && t->in_player_space && t->world==scene->map_world) {
+            pin88(t->pos,gold83,t->door?DOOR88:QUEST88);
+            continue;
+        }
+        /* Indoors the chart is centred on the exit, in exterior coordinates. */
+        for (int j=(int)t->nway-1;j>=0;j--) if (t->way[j].world==scene->map_world) {
+            pin88(t->way[j].pos,gold83,t->way[j].door?DOOR88:QUEST88);
+            break;
+        }
+    }
+}
+static void objectives88(void) {
+    const OskQuestTarget *targets;
+    u32 count=ctr95_radar_targets(&targets);
+    draw_targets88(targets,count);
 }
 static void radar88(void) {
     units88=chart_disc88()?128:256;
@@ -88,17 +156,8 @@ static void radar88(void) {
     const OskUiMarker *m;
     unsigned n=osk_ui_map_markers(&m);
     for (unsigned i=0;i<n;i++) if (m[i].at.world==scene->map_world && (m[i].discovered || (m[i].at.flags&1)))
-        pin88(m[i].at.pos,m[i].discovered?white83:silver83,false);
-    pin88(osk_ui_map_mark(),0x76ceff,true);
-    OskQuestTarget t[8];
-    OskQuestSys *qs=osk_quest_app_sys();
-    n=qs?osk_quest_active_targets(qs,t,8):0;
-    for (unsigned i=0;i<n;i++) {
-        if (!scene->interior && t[i].in_player_space) pin88(t[i].pos,gold83,true);
-        else for (int j=t[i].nway-1;j>=0;j--) if (t[i].way[j].world==scene->map_world) {
-            pin88(t[i].way[j].pos,gold83,true); break;
-        }
-    }
+        pin88(m[i].at.pos,m[i].discovered?white83:silver83,PLACE88);
+    pin88(osk_ui_map_mark(),0x76ceff,CUSTOM88);
     float angle=scene->map_heading,s=sinf(angle),c=cosf(angle);
     for (int y=-11;y<=11;y++) for (int x=-11;x<=11;x++) {
         float a=x*s-y*c,b=fabsf(x*c+y*s);
@@ -109,6 +168,7 @@ static void radar88(void) {
     label83(145,50,28,ink83,L93(north),true);
     label83(146,51,28,ink83,L93(north),true);
     label83(146,49,28,white83,L93(north),true);
+    objectives88();
 }
 static void gauge88(int x,int y,int w,float amount,u32 color) {
     for (int j=-3;j<=3;j++) {

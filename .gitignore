@@ -30,6 +30,7 @@ dist/
 *.3dsx
 *.smdh
 *.bnr
+!engine/app/ctr/home96/banner.bnr
 *.bgr
 OpenSK58/
 OpenSK58.sha256

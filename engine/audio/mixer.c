@@ -2,6 +2,9 @@
 #include "audio/adpcm.h"
 #include "audio/audio_internal.h"
 #include "audio/mix.h"
+#ifdef OSK_CTR
+#include "audio/device.h"
+#endif
 #include "core/profile.h"
 
 #include <math.h>
@@ -311,6 +314,12 @@ static u32 read_source(OskMixVoice *v, s16 *l, s16 *r, u32 n, int skip)
 /* Below 1.0 so that (s16 - s16) * alpha fits in 32 bits. */
 static s32 lpf_q15(f32 lpf) { return lpf >= 0.999f ? 32735 : q15(lpf); }
 
+static int room_active(const OskAudio *a)
+{
+    return a->reverb_mix.wet > 0.001f || a->reverb_mix.early_wet > 0.001f ||
+           a->rev_wet_acc > 255 || a->rev_early_acc > 255;
+}
+
 static void mix_voice(OskAudio *a, u32 slot, u32 n)
 {
     OskMixVoice *v = &a->mix[slot];
@@ -359,6 +368,33 @@ static void mix_voice(OskAudio *a, u32 slot, u32 n)
             }
     }
 
+    int measure_peak = v->category == OSK_SCAT_VOICE;
+#ifdef OSK_CTR
+    measure_peak |= atomic_load_explicit(&a->trace_gen108[slot], memory_order_relaxed) == v->gen;
+    /* The DSP consumes source-rate PCM. Keep the stream cursor, lookahead,
+       fade and declick state identical to the software voice lifecycle. */
+    if (!silent && v->pitch == 1.f &&
+        (!v->reverb_send_pct || v->category == OSK_SCAT_MUSIC || v->category == OSK_SCAT_UI || !room_active(a)) &&
+        !v->fold && !fold_target(v) && v->lpf >= .999f && v->lpf_cur >= .999f &&
+        ctr_dsp_voice(slot, v->category, v->rate, a->src[0], a->src[channels-1], consumed, n,
+                      v->gl, gl, v->gr, gr)) {
+        if (measure_peak) {
+            u32 peak = 0;
+            for (u32 i = 0; i < consumed; i++) {
+                u32 magnitude = a->src[0][i] < 0 ? -a->src[0][i] : a->src[0][i];
+                if (magnitude > peak) peak = magnitude;
+            }
+            atomic_store_explicit(&a->level[slot], peak, memory_order_relaxed);
+        }
+        for (u32 c = 0; c < channels; c++) {
+            v->carry[c][0] = a->src[c][consumed];
+            v->carry[c][1] = top > consumed ? a->src[c][consumed+1] : 0;
+            v->lpf_state[c] = a->src[c][consumed-1];
+        }
+        v->last[0] = (a->src[0][consumed-1] * gl) >> 15;
+        v->last[1] = (a->src[channels-1][consumed-1] * gr) >> 15;
+    } else
+#endif
     if (!silent) {
         for (u32 c = 0; c < channels; c++) {
             osk_mix_resample(a->res[c], a->src[c], n, v->phase, v->step);
@@ -392,7 +428,7 @@ static void mix_voice(OskAudio *a, u32 slot, u32 n)
             }
             v->fold = fold;
         }
-        if (v->category == OSK_SCAT_VOICE) { /* issue 4: the speaker's mouth follows this peak */
+        if (measure_peak) { /* issue 4: the speaker's mouth follows this peak */
             s32 pk = 0;
             for (u32 i = 0; i < n; i++) {
                 const s32 x = a->res[0][i] < 0 ? -a->res[0][i] : a->res[0][i];
@@ -540,7 +576,7 @@ void osk_audio_render(s16 *out, u32 frames)
             active++;
         }
         /* The room (room.h): what the voices send there comes back as reflections and a tail. */
-        if (a->reverb_mix.wet > 0.001f || a->reverb_mix.early_wet > 0.001f || a->rev_wet_acc > 255 || a->rev_early_acc > 255) {
+        if (room_active(a)) {
             const OskAudioReverb *v = &a->reverb_mix;
             const OskRoomShape shape = { v->decay, 1.0f - v->damping, v->hf_ref_hz, v->hf_decay, v->early_delay_ms, v->delay_ms, v->diffusion };
             f32 late[2], early[2];

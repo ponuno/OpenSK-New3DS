@@ -8,6 +8,7 @@
 #include "app/quality.h"
 #include "actor/actor.h"
 #include "actor/nav.h"
+#include "audio/device.h"
 #include "dialogue/dialogue.h"
 #include "game/player_body.h"
 #include "ui/ui.h"
@@ -17,6 +18,36 @@
 #include "platform/platform.h"
 #include "platform/file.h"
 #include "platform/ctr/timing.h"
+static bool gpu_probe107;
+static bool probe109,shots109;
+bool npc111;
+static bool clouds_in_vram111;
+static bool vram111,depth111,horizon111,parallel111;
+static bool short112,order112,probe112;
+static unsigned earlyDraws111,staticJobs111,skinJobs111;
+static void options111(void) {
+    if (gpu_probe107) return;
+    FILE *fp=fopen("sdmc:/OpenSK111.cfg","rb");
+    if (!fp) return;
+    char opts[24]={0};
+    fgets(opts,sizeof opts,fp);
+    fclose(fp);
+    vram111=strchr(opts,'V')!=NULL;
+    depth111=strchr(opts,'Z')!=NULL;
+    horizon111=strchr(opts,'H')!=NULL;
+    parallel111=strchr(opts,'P')!=NULL;
+    npc111=strchr(opts,'N')!=NULL;
+    short112=strchr(opts,'S')!=NULL;
+    order112=strchr(opts,'I')!=NULL;
+    probe112=!strcmp(opts,"A") || !strcmp(opts,"A\n") || !strcmp(opts,"A\r\n");
+    OSK_LOGI("CTR111 VRAM %d earlyZ %d horizon %d parallel %d NPC %d",
+             vram111,depth111,horizon111,parallel111,npc111);
+}
+enum { CULL109=1, ETC109=2, CLIP109=4, CORE109=8 };
+static unsigned flags109;
+static struct { unsigned culled_batches,compressed,clipped,removed,jobs; } work109;
+enum { FULL107, NO_SKIN107, NO_STATIC107, NO_LAND107, NO_PARTICLES107, NO_TEXTURE107, NO_HORIZON107 };
+static unsigned omit107;
 #include "land_gpu.h"
 
 // Streamed handles live on the CPU until copied into the current PICA frame.
@@ -29,6 +60,7 @@ static void *reserve(void *user,u32 size,void **cookie) {
 /* Generated OSKM data is CPU input, not a PICA vertex buffer. Keep the
  * original, preview and replacement heads off the fragmented linear heap. */
 static void *generated95[128];
+static u32 spill96[128],spill_bytes96;
 void *ctr95_generated_mesh(u32 size,void **cookie) {
     for (unsigned i=0;i<sizeof generated95/sizeof *generated95;i++) {
         if (generated95[i]) continue;
@@ -39,11 +71,34 @@ void *ctr95_generated_mesh(u32 size,void **cookie) {
     }
     return reserve(NULL,size,cookie);
 }
+/* A large building may not fit in any single free linear range after
+ * travel. Stream it into CPU memory; prepare_models copies it to PICA.
+ * Keep half the tracking slots reserved for generated heads. */
+static void *reserve_mesh96(void *user,u32 size,void **cookie) {
+    /* The CPU reads these source meshes. Under pressure keep the last 2 MiB
+       of linear space for PICA uploads; retain the existing 3 MiB spill cap. */
+    bool prefer_heap=size>=16384 && linearSpaceFree()<2u*1024*1024+size &&
+                     size<=3u*1024*1024-spill_bytes96;
+    void *p=prefer_heap?NULL:reserve(user,size,cookie);
+    if (p || size>3u*1024*1024-spill_bytes96) return p;
+    for (unsigned i=128;i-->64;) {
+        if (generated95[i]) continue;
+        p=memalign(128,size);
+        if (!p) break;
+        spill96[i]=size;
+        spill_bytes96+=size;
+        ++live;
+        return *cookie=generated95[i]=p;
+    }
+    return prefer_heap?reserve(user,size,cookie):NULL;
+}
 static void cancel(void *user,void *cookie) {
     if (!cookie) return;
     --live;
     for (unsigned i=0;i<sizeof generated95/sizeof *generated95;i++) {
         if (cookie!=generated95[i]) continue;
+        spill_bytes96-=spill96[i];
+        spill96[i]=0;
         generated95[i]=NULL;
         free(cookie);
         return;
@@ -55,7 +110,7 @@ static u32 mesh(void *user,void *p,const OskMaterialTextures *m) { return (uintp
 static u32 tex(void *user,void *p,u32 mip) { return (uintptr_t)p; }
 static u32 land(void *user,void *p,const u32 layers[4][5]) { ++terrain; return (uintptr_t)p; }
 static const OskGpuApi ctr_gpu={
-    .mesh_alloc=reserve,.mesh_alloc_cancel=cancel,.mesh_create=mesh,.mesh_destroy=release,
+    .mesh_alloc=reserve_mesh96,.mesh_alloc_cancel=cancel,.mesh_create=mesh,.mesh_destroy=release,
     .texture_alloc=reserve,.texture_alloc_cancel=cancel,.texture_create=tex,.texture_destroy=release,
     .terrain_alloc=reserve,.terrain_alloc_cancel=cancel,.terrain_create=land,.terrain_destroy=release
 };
@@ -178,6 +233,7 @@ static void actors(unsigned frame) {
 }
 static u64 pace_requested;
 static void pace_30(void) {
+    if (walk_unlocked96) { pace_requested=0; return; }
     static u64 last;
     const u64 period=(SYSCLOCK_ARM11+29)/30;
     u64 now=svcGetSystemTick();
@@ -207,30 +263,59 @@ static void simulate(void) {
     cfg.quality=&quality;
     cfg.data_root=osk_data_root(); cfg.gpu=&ctr_gpu; cfg.no_audio=0;
     cfg.detail_radius=1; cfg.terrain_radius=2;
-    cfg.budget_mesh_mb=13; cfg.budget_texture_mb=2; cfg.budget_terrain_mb=3;
+    cfg.budget_mesh_mb=16; cfg.budget_texture_mb=2; cfg.budget_terrain_mb=3;
     cfg.budget_collision_mb=2; cfg.max_draws=2048;
     char msg[196];
     // Finish transient SD opens before the engine mounts its long-lived paks.
     FILE *mode=fopen("sdmc:/OpenSK93.mode","r");
     int option=mode?fgetc(mode):0;
+    if (gpu_probe107) option='H';
     dialogue_probe93=option=='D';
-    cart_probe96=option=='J';
+    ctr_dsp_enabled=option!='J';
+    cart_probe96=option=='J' || option=='j' || option=='N';
+    city_sound96=option=='s';
+    city_cold96=option=='Z';
+    walk_unlocked96=option=='U' || option=='u';
+    maestro96=option=='u';
+    city_walk96=option=='W' || option=='w' || walk_unlocked96;
+    walk_turn96=option!='w'?1.22173f:0.f;
+    solitude96=option=='S' || city_sound96 || city_cold96 || city_walk96;
+    if (solitude96) {
+        cfg.world_form_id=SOLITUDE96;
+        const float *spawn=city96[city_cold96?2:0];
+        memcpy(cfg.spawn,spawn,sizeof cfg.spawn);
+        cfg.spawn_heading=spawn[3]+(city_walk96?walk_turn96:0.f);
+    }
     helgen_probe95=option=='H' || cart_probe96;
     level_probe95=option=='K';
     exit_after_run93=mode && (option=='R' || option=='E' || option=='B' || option=='X' || option=='C' || option=='P' || dialogue_probe93);
-    if (helgen_probe95 || level_probe95) exit_after_run93=true;
+    if (helgen_probe95 || level_probe95 || solitude96) exit_after_run93=true;
     if (!mode && getenv("CTR_BENCH")) option=*getenv("CTR_BENCH");
     if (mode) fclose(mode);
+    options111();
     errno=0;
     if (!land_init()) {
         snprintf(msg,sizeof msg,"FAIL PICA %s errno %d",init_step,errno);
         report(msg); return;
     }
     memory("Starting osk_app_init");
+    if (adaptive110) cfg.budget_mesh_mb++; /* trade 1 MiB from the map cache */
+    if (clouds_in_vram111) cfg.budget_mesh_mb++;
+    osk_res_actor_extra_mb(clouds_in_vram111);
+    OSK_LOGI("CTR111 mesh budget %u MiB",(unsigned)cfg.budget_mesh_mb);
     OskResult r=osk_app_init(&cfg);
     if (r!=OSK_OK) {
         snprintf(msg,sizeof msg,"FAIL init %d",r);
         report(msg); land_shutdown(); return;
+    }
+    if (option=='N') {
+        /* Probe allocation only. The service decides which hardware channels
+           remain available to this process alongside the DSP. */
+        Result result=csndInit();
+        u32 available=R_SUCCEEDED(result)?csndChannels:0;
+        OSK_LOGI("CTR96 CSND init %08lx mask %08lx channels %d",
+                 (unsigned long)result,(unsigned long)available,__builtin_popcount(available));
+        if (R_SUCCEEDED(result)) csndExit();
     }
     if (memory("osk_app_init OK")) {
         report("FAIL incomplete engine allocation");
@@ -238,20 +323,25 @@ static void simulate(void) {
         land_shutdown();
         return;
     }
-    r=osk_file_open(&map_file,"sdmc:/3ds/OpenSK58/maps58.bin");
+    r=adaptive110?OSK_OK:osk_file_open(&map_file,"sdmc:/3ds/OpenSK58/maps58.bin");
     OSK_LOGI("CTR91 maps stream open %d",r);
     if (r!=OSK_OK) {
         report("FAIL maps58.bin"); osk_app_shutdown(); land_shutdown(); return;
     }
     osk_app_undrawn(0);
+    if (parallel111 && !init_worker109()) {
+        OSK_LOGW("CTR111 worker unavailable, using serial rendering");
+        parallel111=false;
+    }
     if (option!='T') {
         early_gpu=option=='E';
         scale_scene=option=='R' && low_target;
         adaptive93=fe93_was_interactive();
         detail_only=option=='B';
         bool short_run=option=='X' || option=='C' || option=='P' || dialogue_probe93 || level_probe95;
-        play56(option=='R' || option=='E' || detail_only || short_run,short_run,
-               helgen_probe95 || (option=='I' && fe93_was_interactive() && fe93_action()==FE93_ACT_PLAY));
+        bool new_game=fe93_was_interactive() && fe93_action()==FE93_ACT_PLAY;
+        play56(option=='R' || option=='E' || detail_only || short_run || solitude96,short_run,
+               cart_probe96 || new_game);
         osk_app_shutdown();
         memory("engine released");
         osk_log_flush();
@@ -406,11 +496,14 @@ int main(void) {
     consoleInit(GFX_BOTTOM,NULL);
     hidScanInput();
     u32 benchmark=hidKeysHeld()&(KEY_L|KEY_R);
+    gpu_probe107=benchmark==(KEY_L|KEY_R);
+    probe109=gpu_probe107 && (hidKeysHeld()&KEY_X);
+    if (gpu_probe107) printf("GPU test: cart + crowd. START cancels.\n");
     if (benchmark==KEY_L || benchmark==KEY_R) {
         printf("Benchmark %s\n",benchmark==KEY_L?"baseline":"optimized");
         setenv("CTR_BENCH",benchmark==KEY_L?"B":"R",1);
     }
-    printf("OpenSK 93 - Loading, please wait\n");
+    printf("OpenSK: Skyrim - Loading, please wait\n");
     gfxFlushBuffers();
     gfxSwapBuffers();
     gspWaitForVBlank();
@@ -418,7 +511,7 @@ int main(void) {
     setenv("OSK_VISUAL_TIMEOUT_S","4",1);
     ctr_game_tls=getThreadLocalStorage();
     osk_file_mark_game_thread();
-    osk_log_set_file("sdmc:/OpenSK93.txt");
+    osk_log_set_file(probe109?"sdmc:/OpenSK-GPU109.txt":gpu_probe107?"sdmc:/OpenSK-GPU107.txt":"sdmc:/OpenSK93.txt");
     if (!fe93_boot()) {
         osk_log_shutdown();
         gfxExit();

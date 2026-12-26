@@ -1,7 +1,7 @@
 /* CTR audio output device: stereo 48 kHz PCM16 mixed by engine/audio, played through
  * libctru ndsp and the embedded OpenDSP firmware.  OpenDSP replaces the dumped DSP
- * image, so a retail console needs no dspfirm.cdc.  One ndsp channel carries the
- * finished stereo mix; the mixer waits for a slot in the linear PCM ring. */
+ * image, so a retail console needs no dspfirm.cdc. Channel 0 carries the
+ * software mix. Fixed-rate channels avoid retuning PCM already in flight. */
 #include "audio/device.h"
 #include "audio/audio.h"
 #include "core/log.h"
@@ -12,7 +12,20 @@
 #include <string.h>
 
 #define CTR_AUDIO_CHANNEL 0
-#define CTR_AUDIO_BUFFERS 3
+#define CTR_AUDIO_BUFFERS 5
+static const unsigned rates[] = {22050,22050,22050,22050,32000,32000,32000,32000,11025,11025};
+enum { LANES=sizeof rates/sizeof rates[0], PCM_STRIDE=352, SLOTS=CTR_AUDIO_BUFFERS+1 };
+bool ctr_dsp_enabled=true;
+typedef struct {
+    ndspWaveBuf wave[CTR_AUDIO_BUFFERS];
+    unsigned frames, owner;
+    int debt;
+} DspLane;
+static struct {
+    DspLane lane[LANES];
+    s16 *pcm;
+    unsigned blocks[OSK_SCAT_COUNT], drained, active, peak, slot, full;
+} dsp;
 
 static struct {
     bool open;
@@ -28,6 +41,80 @@ static struct {
 
 static unsigned s_open_attempts, s_open_failures;
 static atomic_uint power_state;
+
+static s16 *lane_pcm(unsigned i)
+{
+    return dsp.pcm+2*PCM_STRIDE*(dsp.slot*LANES+i);
+}
+
+bool ctr_dsp_voice(u32 slot, u32 category, u32 rate, const s16 *left, const s16 *right,
+                   u32 count, u32 frames, s32 l0, s32 l1, s32 r0, s32 r1)
+{
+    if (!dsp.pcm || frames!=D.grain || !count || count>PCM_STRIDE || category>=OSK_SCAT_COUNT) return false;
+    unsigned index=LANES;
+    for (unsigned i=0;i<LANES;i++) {
+        DspLane *lane=&dsp.lane[i];
+        if (rate!=rates[i] || lane->frames) continue;
+        /* Bound skew across changes of voice/phase. A silent block pays
+           back any fractional source frames accumulated on this channel. */
+        int debt=lane->debt+(int)(frames*rate)-(int)(count*48000);
+        if (debt>96000 || debt< -96000) continue;
+        if (lane->owner==slot+1) { index=i; break; }
+        if (index==LANES || !lane->owner) index=i;
+    }
+    if (index==LANES) { dsp.full++; return false; }
+    DspLane *lane=&dsp.lane[index];
+    s16 *dst=lane_pcm(index);
+    s32 l=l0<<15, r=r0<<15;
+    const s32 dl=(l1-l0)*32768/(s32)count, dr=(r1-r0)*32768/(s32)count;
+    for (u32 i=0;i<count;i++,l+=dl,r+=dr) {
+        dst[2*i]=(s16)((left[i]*(l>>15))>>15);
+        dst[2*i+1]=(s16)((right[i]*(r>>15))>>15);
+    }
+    lane->frames=count;
+    lane->owner=slot+1;
+    dsp.blocks[category]++;
+    if (++dsp.active>dsp.peak) dsp.peak=dsp.active;
+    return true;
+}
+
+static bool reusable(const ndspWaveBuf *w)
+{
+    return w->status==NDSP_WBUF_FREE || w->status==NDSP_WBUF_DONE;
+}
+
+static bool lanes_ready(void)
+{
+    if (dsp.pcm) for (unsigned i=0;i<LANES;i++)
+        if (!reusable(&dsp.lane[i].wave[D.next])) return false;
+    return true;
+}
+
+static void submit_lanes(unsigned prev)
+{
+    /* One extra PCM slot stays writable while the rest are queued. The single
+       immutable silence block covers idle channels without clearing them. */
+    if (dsp.active) DSP_FlushDataCache(lane_pcm(0),LANES*PCM_STRIDE*4);
+    for (unsigned i=0;i<LANES;i++) {
+        DspLane *lane=&dsp.lane[i];
+        ndspWaveBuf *w=&lane->wave[D.next];
+        if (D.writes && lane->wave[prev].status==NDSP_WBUF_DONE) dsp.drained++;
+        lane->debt+=(int)(D.grain*rates[i]);
+        if (lane->frames) {
+            w->nsamples=lane->frames;
+            w->data_pcm16=lane_pcm(i);
+        } else {
+            lane->owner=0;
+            w->nsamples=lane->debt/48000;
+            w->data_pcm16=dsp.pcm+2*PCM_STRIDE*LANES*SLOTS;
+        }
+        lane->debt-=(int)(w->nsamples*48000);
+        lane->frames=0;
+        ndspChnWaveBufAdd(i+1,w);
+    }
+    dsp.active=0;
+    dsp.slot=(dsp.slot+1)%SLOTS;
+}
 
 /* APT suspends the DSP while the mixer thread can still be scheduled.
  * HOME and lid sleep can overlap; only resume once both have ended. */
@@ -48,6 +135,14 @@ static void ctr_audio_report_failure(Result r)
     s_open_failures++;
     if (s_open_attempts <= 3 || (s_open_attempts % 60) == 0)
         OSK_LOGW("CTR audio: OpenDSP/ndsp open failed %08lx (attempt %u)", (unsigned long)r, s_open_attempts);
+}
+
+/* Never wait on the log writer from the real-time mix loop. */
+static atomic_uint output_dropped,output_drained,lanes_drained;
+void ctr_audio_report_output(void)
+{
+    OSK_LOGI("CTR96 output dropped %u drained %u lanes %u",
+             atomic_load(&output_dropped),atomic_load(&output_drained),atomic_load(&lanes_drained));
 }
 
 int osk_audio_device_open(u32 grain)
@@ -91,10 +186,33 @@ int osk_audio_device_open(u32 grain)
         D.wave[i].looping = false;
     }
     D.grain = grain;
+    memset(&dsp,0,sizeof dsp);
+    if (ctr_dsp_enabled && grain==512) {
+        unsigned size=4*PCM_STRIDE*(LANES*SLOTS+1);
+        dsp.pcm=linearMemAlign(size,128);
+        if (dsp.pcm) {
+            memset(dsp.pcm,0,size);
+            DSP_FlushDataCache(dsp.pcm,size);
+            for (unsigned i=0;i<LANES;i++) {
+                ndspChnReset(i+1);
+                ndspChnInitParams(i+1);
+                ndspChnSetFormat(i+1,NDSP_FORMAT_STEREO_PCM16);
+                ndspChnSetRate(i+1,rates[i]);
+                ndspChnSetInterp(i+1,NDSP_INTERP_POLYPHASE);
+                ndspChnSetMix(i+1,mix);
+                ndspChnSetPaused(i+1,false);
+            }
+        } else {
+            OSK_LOGW("CTR96 no linear memory for DSP channels, using software mix");
+        }
+    }
     D.next = 0;
     D.writes = 0;
     D.drained = 0;
     D.dropped0 = ndspGetDroppedFrames();
+    atomic_store(&output_dropped,0);
+    atomic_store(&output_drained,0);
+    atomic_store(&lanes_drained,0);
     D.open = true;
     ndspChnSetPaused(CTR_AUDIO_CHANNEL, false);
     OSK_LOGI("CTR audio OpenDSP fw %04x caps %08lx mailbox %d, %u Hz stereo PCM16, grain %u x %u",
@@ -111,6 +229,8 @@ int osk_audio_device_write(const s16 *buf)
     for (;;) {
         unsigned state = atomic_load(&power_state);
         if ((state & 4u) || aptShouldClose()) {
+            for (unsigned i=0;i<LANES;i++) dsp.lane[i].frames=0;
+            dsp.active=0;
             svcSleepThread(5000000);
             return 0; /* let the mixer observe quit without reopening ndsp */
         }
@@ -119,7 +239,7 @@ int osk_audio_device_write(const s16 *buf)
             svcSleepThread(5000000);
             continue;
         }
-        if (w->status == NDSP_WBUF_FREE || w->status == NDSP_WBUF_DONE) break;
+        if (reusable(w) && lanes_ready()) break;
         if (++spins > 2000u) {
             OSK_LOGW("CTR audio: wave buffer stuck in status %u", (unsigned)w->status);
             return -1;
@@ -135,9 +255,15 @@ int osk_audio_device_write(const s16 *buf)
      * Mixer underruns count missing source blocks, independent of this queue. */
     unsigned prev = (D.next + CTR_AUDIO_BUFFERS - 1u) % CTR_AUDIO_BUFFERS;
     if (D.writes && D.wave[prev].status == NDSP_WBUF_DONE) D.drained++;
+    if (dsp.pcm) submit_lanes(prev);
     ndspChnWaveBufAdd(CTR_AUDIO_CHANNEL, w);
     D.next = (D.next + 1u) % CTR_AUDIO_BUFFERS;
     D.writes++;
+    if (!(D.writes%64)) {
+        atomic_store(&output_dropped,ndspGetDroppedFrames()-D.dropped0);
+        atomic_store(&output_drained,D.drained);
+        atomic_store(&lanes_drained,dsp.drained);
+    }
     return 0;
 }
 
@@ -146,6 +272,10 @@ void osk_audio_device_close(void)
     if (!D.open) return;
     ndspChnSetPaused(CTR_AUDIO_CHANNEL, true);
     ndspChnWaveBufClear(CTR_AUDIO_CHANNEL);
+    if (dsp.pcm) for (unsigned i=0;i<LANES;i++) {
+        ndspChnSetPaused(i+1,true);
+        ndspChnWaveBufClear(i+1);
+    }
     opendspStats st;
     memset(&st, 0, sizeof st);
     st.struct_size = sizeof st;
@@ -154,6 +284,13 @@ void osk_audio_device_close(void)
     const u32 dropped = ndspGetDroppedFrames() - D.dropped0;
     D.open = false;
     opendspExit();
+    if (dsp.pcm) {
+        linearFree(dsp.pcm);
+        dsp.pcm=NULL;
+        OSK_LOGI("CTR96 DSP music blocks %u drained %u ambient %u sfx %u speech %u ui %u peak %u fallback %u",
+                 dsp.blocks[OSK_SCAT_MUSIC],dsp.drained,dsp.blocks[OSK_SCAT_AMBIENT],
+                 dsp.blocks[OSK_SCAT_SFX],dsp.blocks[OSK_SCAT_VOICE],dsp.blocks[OSK_SCAT_UI],dsp.peak,dsp.full);
+    }
     if (D.pcm) linearFree(D.pcm);
     D.pcm = NULL;
     OSK_LOGI("CTR audio close writes %u dropped %lu drained %u", D.writes, (unsigned long)dropped, D.drained);

@@ -19,6 +19,7 @@ ROW93(effects, "Эффекты", "Effects", "Effekte", "Effets", "Effetti", "Efe
 ROW93(voices, "Голоса", "Voices", "Stimmen", "Voix", "Voci", "Voces", "Głosy", "Hlasy")
 ROW93(look_speed, "Обзор C-стиком", "C Stick speed", "C-Stick-Tempo", "Vitesse stick C", "Velocità stick C", "Velocidad stick C", "Czułość C", "Citlivost C")
 ROW93(fps, "Счётчик FPS", "FPS counter", "FPS-Anzeige", "Compteur FPS", "Contatore FPS", "Mostrar FPS", "Licznik FPS", "Ukazatel FPS")
+ROW93(subtitles, "Общие субтитры", "General subtitles", "Allg. Untertitel", "Sous-titres généraux", "Sottotitoli generali", "Subtítulos generales", "Napisy ogólne", "Obecné titulky")
 ROW93(stick, "Стик", "Pad", "Pad", "Pad", "Pad", "Pad", "Pad", "Pad")
 ROW93(cstick, "C-стик", "C Stick", "C-Stick", "Stick C", "Stick C", "Stick C", "C-Stick", "C-Stick")
 ROW93(up, "Вверх", "Up", "Oben", "Haut", "Su", "Arriba", "Góra", "Nahoru")

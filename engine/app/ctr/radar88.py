@@ -6,6 +6,8 @@ import numpy as np
 from magic88 import root,key
 
 game=Path(sys.argv[1])
+out=Path(sys.argv[2]) if len(sys.argv)>2 else root
+out.mkdir(parents=True,exist_ok=True)
 world=(game/'world_tamriel.osk').read_bytes()
 meshes=(game/'meshes.osk').read_bytes()
 def toc(b):
@@ -75,5 +77,5 @@ for poly in buildings: draw.polygon(poly,fill='#86775c',outline='#d2bc93')
 rgb=np.asarray(im,dtype=np.uint16)
 p=(rgb[:,:,0]>>3)<<11|(rgb[:,:,1]>>2)<<5|(rgb[:,:,2]>>3)
 tiles=p.reshape(H//128,128,W//128,128).transpose(0,2,1,3)
-(root/'radar88.bin').write_bytes(tiles.astype('<u2').tobytes())
+(out/'radar88.bin').write_bytes(tiles.astype('<u2').tobytes())
 print(int(valid.sum()),'LAND samples,',len(buildings),'footprints,',tiles.nbytes,'bytes')

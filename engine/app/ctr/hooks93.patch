@@ -46,7 +46,19 @@
      out->enable = (s8)osk_quest_ref_enable_state(qs, ref);
      f32 rot[3];
      if (osk_quest_ref_moved(qs, ref, out->pos, rot, &out->world, &out->cell)) {
-@@ -8975,7 +8980,7 @@
+@@ -8965,6 +8970,11 @@
+     if (state) OSK_LOGI("combat: %08x engages the player", (unsigned)actor);
+     if (qs) osk_quest_actor_combat_state(qs, actor, state ? 0x14u : 0u, state);
+ }
++/* Borrow the compass routes for the bottom screen until the next game tick. */
++u32 ctr95_radar_targets(const OskQuestTarget **out) {
++    *out = Q3.targets;
++    return osk_quest_app_sys() ? Q3.ntargets : 0;
++}
+ static u32 quest_markers(OskHudMarker *out, u32 cap) {
+     OskQuestSys *qs = osk_quest_app_sys();
+     if (!qs) return 0;
+@@ -8975,7 +8985,7 @@
          f32 dx = t->pos[0] - A.player.pos[0], dy = t->pos[1] - A.player.pos[1];
          if (dx * dx + dy * dy < 1.f) continue;
          out[n].bearing = atan2f(dx, dy);

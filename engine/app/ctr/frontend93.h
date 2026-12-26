@@ -49,6 +49,7 @@ enum {
     FE93_SET_VOICE,
     FE93_SET_LOOK,
     FE93_SET_FPS,
+    FE93_SET_SUBTITLES,
     FE93_SET_COUNT
 };
 enum { FE93_PAGE_MAIN = 0, FE93_PAGE_SETTINGS, FE93_PAGE_CONTROLS, FE93_PAGE_LOADING };
@@ -60,7 +61,7 @@ typedef struct Fe93Settings {
     int invert;
     int difficulty; /* 0 novice .. 5 legendary */
     int master, music, effects, voice; /* 0..10 */
-    int look_pct, fps;
+    int look_pct, fps, subtitles;
 } Fe93Settings;
 
 typedef struct Fe93Input {
@@ -134,7 +135,7 @@ static void fe93_buffers_free(void) {
 }
 
 static const char *const fe93_set_names[FE93_SET_COUNT] = {
-    "wide", "invert", "difficulty", "master", "music", "effects", "voice", "look_pct", "fps"
+    "wide", "invert", "difficulty", "master", "music", "effects", "voice", "look_pct", "fps", "subtitles"
 };
 static const int fe93_main_y[FE93_MAIN_COUNT] = {50, 86, 122, 158, 194};
 static const int fe93_main_h[FE93_MAIN_COUNT] = {36, 36, 36, 36, 32};
@@ -142,7 +143,7 @@ static const int fe93_main_h[FE93_MAIN_COUNT] = {36, 36, 36, 36, 32};
 /* ------------------------------------------------------------ settings */
 
 static void fe93_defaults(Fe93Settings *s) {
-    s->wide = 1;
+    s->wide = 0;
     s->invert = 0;
     s->difficulty = 2;
     s->master = 10;
@@ -151,6 +152,7 @@ static void fe93_defaults(Fe93Settings *s) {
     s->voice = 10;
     s->look_pct = 150;
     s->fps = 1;
+    s->subtitles = 1;
 }
 
 static void fe93_clamp(Fe93Settings *s) {
@@ -169,6 +171,7 @@ static void fe93_clamp(Fe93Settings *s) {
     if (s->look_pct<25) s->look_pct=25;
     if (s->look_pct>175) s->look_pct=175;
     s->fps=!!s->fps;
+    s->subtitles=!!s->subtitles;
 }
 
 static bool fe93_load_settings(Fe93Settings *s) {
@@ -190,6 +193,7 @@ static bool fe93_load_settings(Fe93Settings *s) {
         else if (!strcmp(line, "voice")) { s->voice = v; seen = 1; }
         else if (!strcmp(line, "look_pct")) { s->look_pct = v; seen = 1; }
         else if (!strcmp(line, "fps")) { s->fps = v; seen = 1; }
+        else if (!strcmp(line, "subtitles")) { s->subtitles = v; seen = 1; }
     }
     fclose(f);
     fe93_clamp(s);
@@ -203,9 +207,9 @@ static bool fe93_save_settings(const Fe93Settings *s) {
         return false;
     }
     int n = fprintf(f, "version=1\nwide=%d\ninvert=%d\ndifficulty=%d\n"
-                       "master=%d\nmusic=%d\neffects=%d\nvoice=%d\nlook_pct=%d\nfps=%d\n",
+                       "master=%d\nmusic=%d\neffects=%d\nvoice=%d\nlook_pct=%d\nfps=%d\nsubtitles=%d\n",
                     s->wide, s->invert, s->difficulty,
-                    s->master, s->music, s->effects, s->voice,s->look_pct,s->fps);
+                    s->master, s->music, s->effects, s->voice,s->look_pct,s->fps,s->subtitles);
     bool ok = n > 0;
     if (fclose(f) != 0) ok = false;
     if (ok)
@@ -494,6 +498,7 @@ static int fe93_setting_value(int row) {
     case FE93_SET_EFFECTS: return fe93.cfg.effects;
     case FE93_SET_LOOK: return fe93.cfg.look_pct;
     case FE93_SET_FPS: return fe93.cfg.fps;
+    case FE93_SET_SUBTITLES: return fe93.cfg.subtitles;
     default: return fe93.cfg.voice;
     }
 }
@@ -508,6 +513,7 @@ static void fe93_setting_set(int row, int value) {
     case FE93_SET_EFFECTS: fe93.cfg.effects = value; break;
     case FE93_SET_LOOK: fe93.cfg.look_pct = value; break;
     case FE93_SET_FPS: fe93.cfg.fps = !!value; break;
+    case FE93_SET_SUBTITLES: fe93.cfg.subtitles = !!value; break;
     default: fe93.cfg.voice = value; break;
     }
 }
@@ -521,7 +527,7 @@ static void fe93_setting_changed(int row) {
 }
 
 static bool fe93_switch(int row) {
-    return row==FE93_SET_WIDE || row==FE93_SET_INVERT || row==FE93_SET_FPS;
+    return row==FE93_SET_WIDE || row==FE93_SET_INVERT || row==FE93_SET_FPS || row==FE93_SET_SUBTITLES;
 }
 static void fe93_setting_toggle(int row) {
     if (fe93_switch(row)) fe93_setting_set(row, !fe93_setting_value(row));
@@ -566,30 +572,30 @@ static void fe93_reset_settings(void) {
 static void fe93_bot_page_settings(void) {
     const char *const fe93_set_labels[FE93_SET_COUNT] = {
         L93(wide), L93(invert), L93(difficulty),
-        L93(volume), L93(music), L93(effects), L93(voices), L93(look_speed), L93(fps)
+        L93(volume), L93(music), L93(effects), L93(voices), L93(look_speed), L93(fps), L93(subtitles)
     };
     const char *const fe93_difficulty_names[6] = {
         L93(novice), L93(apprentice), L93(adept), L93(expert), L93(master), L93(legend)
     };
     fe93_bot_header(L93(options));
     for (int i = 0; i < FE93_SET_COUNT; i++) {
-        int ry = 38 + i * 18;
+        int ry = 38 + i * 16;
         bool sel = i == fe93.sel_set;
         if (sel) {
-            fe93_bot_rrect(5, ry, 310, 18, 5, 0x6b8093);
-            fe93_bot_rrect(6, ry+1, 308, 16, 4, 0x1b2f41);
-            fe93_bot_rrect(9, ry + 3, 2, 15, 1, 0xe6cc91);
+            fe93_bot_rrect(5, ry, 310, 16, 5, 0x6b8093);
+            fe93_bot_rrect(6, ry+1, 308, 14, 4, 0x1b2f41);
+            fe93_bot_rrect(9, ry + 2, 2, 12, 1, 0xe6cc91);
         } else {
-            fe93_bot_span(20, ry + 17, 280, 0x1a2835);
+            fe93_bot_span(20, ry + 15, 280, 0x1a2835);
         }
         u32 lab_top = sel ? 0xf7f3e7 : 0xd4dbe0, lab_bot = sel ? 0xd4dde3 : 0xa9b5be;
         fe93_bot_text(20, ry + 2, 0, fe93_set_labels[i], false, false, 1, lab_top, lab_bot, 0, 0.45f);
         if (fe93_switch(i)) {
             int on = fe93_setting_value(i);
-            fe93_bot_rrect(224, ry + 4, 46, 14, 7, on ? 0x927a4c : 0x172633);
-            fe93_bot_rrect(225, ry + 5, 44, 12, 6, on ? 0xb08e54 : 0x101c27);
+            fe93_bot_rrect(224, ry + 1, 46, 14, 7, on ? 0x927a4c : 0x172633);
+            fe93_bot_rrect(225, ry + 2, 44, 12, 6, on ? 0xb08e54 : 0x101c27);
             int kx = on ? 224 + 46 - 8 : 224 + 8;
-            fe93_bot_disc(kx, ry + 11, 5, on ? 0xf7e7be : 0x7c8c98);
+            fe93_bot_disc(kx, ry + 8, 5, on ? 0xf7e7be : 0x7c8c98);
             fe93_bot_text(274, ry + 2, 38, on ? L93(on) : L93(off), true, false, 1,
                           on ? 0xf5deb0 : 0x8f9ea9, on ? 0xd7b577 : 0x74838d, 0, 0.45f);
         } else if (i == FE93_SET_DIFFICULTY) {
@@ -603,7 +609,7 @@ static void fe93_bot_page_settings(void) {
         } else {
             int v = fe93_setting_value(i);
             const int tx = 194, tw = 74;
-            int cy = ry + 11;
+            int cy = ry + 8;
             fe93_bot_rrect(tx, cy - 2, tw, 5, 2, 0x223241);
             int fill = i==FE93_SET_LOOK ? tw*(v-25)/150 : tw*v/10;
             int knob=tx+fill;
@@ -620,9 +626,14 @@ static void fe93_bot_page_settings(void) {
         }
     }
     fe93_bot_footer_line(203);
-    fe93_bot_footer_button(8, 208, 96, 26, L93(reset));
-    fe93_bot_footer_button(214, 208, 98, 26, L93(back));
-    fe93_bot_text(108, 213, 100, L93(change), true, false, 1, 0x9eacb7, 0x7b8994, 0, 0.0f);
+    fe93_bot_footer_button(8, 208, 76, 26, L93(reset));
+    fe93_bot_footer_button(236, 208, 76, 26, L93(back));
+    if (fe93.sel_set == FE93_SET_WIDE) {
+        fe93_bot_text(88, 205, 144, "Upscale to 800x240", true, false, 1, 0x9eacb7, 0x7b8994, 0, 0.0f);
+        fe93_bot_text(88, 221, 144, "through PICA-SR", true, false, 1, 0x9eacb7, 0x7b8994, 0, 0.0f);
+    } else {
+        fe93_bot_text(88, 213, 144, L93(change), true, false, 1, 0x9eacb7, 0x7b8994, 0, 0.0f);
+    }
 }
 
 static void fe93_controls(bool paused) {
@@ -928,17 +939,17 @@ static void fe93_step_settings(u32 down, bool touch_press, bool touch_held, int 
     if (touch_press) {
         if (ty >= 204) {
             fe93.drag_row = -1;
-            if (tx < 110) {
+            if (tx < 88) {
                 fe93_reset_settings();
-            } else if (tx > 208) {
+            } else if (tx > 232) {
                 OSK_LOGI("CTR93 menu settings back");
                 fe93.sel_main = 2;
                 fe93_open_page(FE93_PAGE_MAIN);
             }
             return;
         }
-        if (ty >= 38 && ty < 38 + FE93_SET_COUNT * 18 && tx >= 6 && tx < 314) {
-            int row = (ty - 38) / 18;
+        if (ty >= 38 && ty < 38 + FE93_SET_COUNT * 16 && tx >= 6 && tx < 314) {
+            int row = (ty - 38) / 16;
             fe93.sel_set = row;
             fe93.dirty_bottom = true;
             if (fe93_switch(row)) {
@@ -1030,7 +1041,7 @@ static bool fe93_automated_run(void) {
     /* Existing automated modes (logic 'T', replay 'R', early 'E', baseline 'B')
      * stay headless. Any other value (e.g. 'M') keeps the menu up so a replay
      * can drive it; simulate() then takes the normal play path. */
-    return c == 'T' || c == 'R' || c == 'E' || c == 'B' || c == 'X' || c == 'D' || c=='H' || c=='J' || c=='K';
+    return c == 'T' || c == 'R' || c == 'E' || c == 'B' || c == 'X' || c == 'D' || c=='H' || c=='J' || c=='j' || c=='N' || c=='K' || c=='S' || c=='s' || c=='Z' || c=='W' || c=='w' || c=='U' || c=='u';
 }
 
 static int fe93_run(void) {
@@ -1071,6 +1082,7 @@ static void fe93_apply_runtime(void) {
     OskUiSettings *st = osk_ui_settings();
     if (st) {
         st->invert_y = fe93.cfg.invert;
+        st->subtitles_general = fe93.cfg.subtitles;
         /* Invert OpenSK's speed = 0.25 + 1.5 * look. Keep the stick dead zone. */
         st->look=(fe93.cfg.look_pct-25)/150.f;
         st->difficulty = fe93.cfg.difficulty;
@@ -1127,7 +1139,7 @@ static int fe93_file_snapshot(const char *path, u8 *buf, size_t cap, size_t *len
 
 static bool fe93_settings_equal(const Fe93Settings *a, const Fe93Settings *b) {
     return a->wide == b->wide && a->invert == b->invert &&
-           a->look_pct == b->look_pct && a->fps == b->fps &&
+           a->look_pct == b->look_pct && a->fps == b->fps && a->subtitles == b->subtitles &&
            a->difficulty == b->difficulty && a->master == b->master &&
            a->music == b->music && a->effects == b->effects && a->voice == b->voice;
 }
@@ -1240,22 +1252,32 @@ static bool fe93_f_selftest(void) {
     if (fe93.page != FE93_PAGE_SETTINGS) { ok = false; reason = "settings open"; goto done; }
     in = fe93_touch_f(0, 0, false); fe93_step(&in); gspWaitForVBlank();
 
-    /* Touch row 0 "Широкий экран" -> off. */
+    /* New profiles default to wide OFF. Capture the selected row and its hint. */
+    if (fe93.cfg.wide != 0 || wide93_requested) { ok = false; reason = "wide default"; goto done; }
+    OSK_LOGI("CTR93 F wide default %d hint %d", fe93.cfg.wide, fe93.sel_set == FE93_SET_WIDE);
+    if (!fe93_capture_page("settings")) { ok = false; reason = "settings capture"; goto done; }
+    /* Touch row 0 "Широкий экран" -> on, then off again. */
     in = fe93_touch_f(100, 52, true); fe93_step(&in); gspWaitForVBlank();
     in = fe93_touch_f(0, 0, false); fe93_step(&in); gspWaitForVBlank();
-    if (fe93.cfg.wide != 0 || wide93_requested) { ok = false; reason = "wide touch"; goto done; }
+    if (fe93.cfg.wide != 1 || !wide93_requested) { ok = false; reason = "wide touch on"; goto done; }
+    in = fe93_touch_f(100, 52, true); fe93_step(&in); gspWaitForVBlank();
+    in = fe93_touch_f(0, 0, false); fe93_step(&in); gspWaitForVBlank();
+    if (fe93.cfg.wide != 0 || wide93_requested) { ok = false; reason = "wide touch off"; goto done; }
 
     /* Touch the Music slider at 50% (row 4, x 231 on the 194..268 track). */
-    in = fe93_touch_f(231, 119, true); fe93_step(&in); gspWaitForVBlank();
+    in = fe93_touch_f(231, 110, true); fe93_step(&in); gspWaitForVBlank();
     in = fe93_touch_f(0, 0, false); fe93_step(&in); gspWaitForVBlank();
     if (fe93.cfg.music != 5) { ok = false; reason = "music touch"; goto done; }
     if (fe93.cfg.look_pct!=150 || !fe93.cfg.fps) { ok=false; reason="input defaults"; goto done; }
-    in=fe93_touch_f(231,173,true); fe93_step(&in);
+    in=fe93_touch_f(231,158,true); fe93_step(&in);
     in=fe93_touch_f(0,0,false); fe93_step(&in);
+    in=fe93_touch_f(245,174,true); fe93_step(&in);
+    in=fe93_touch_f(0,0,false); fe93_step(&in);
+    if (!fe93.cfg.subtitles) { ok=false; reason="general subtitles default"; goto done; }
     in=fe93_touch_f(245,191,true); fe93_step(&in);
     in=fe93_touch_f(0,0,false); fe93_step(&in);
+    if (fe93.cfg.subtitles) { ok=false; reason="general subtitles switch"; goto done; }
     if (fe93.cfg.look_pct!=100 || fe93.cfg.fps) { ok=false; reason="input settings"; goto done; }
-    if (!fe93_capture_page("settings")) { ok = false; reason = "settings capture"; goto done; }
     OSK_LOGI("CTR93 F page settings wide %d music %d", fe93.cfg.wide, fe93.cfg.music);
 
     /* Reload the isolated file from disk and compare every saved field. */
@@ -1318,6 +1340,12 @@ static bool fe93_boot(void) {
     language93_load("sdmc:/3ds/OpenSK58/language93.txt");
     OSK_LOGI("CTR93 native language %s",languages93[language93]);
     int mode = fe93_mode_file();
+    if (mode=='G') gpu_probe107=true;
+    if (mode=='Q') gpu_probe107=probe109=shots109=true;
+    if (gpu_probe107) {
+        mode='H';
+        fe93_cfg_path="sdmc:/3ds/OpenSK58/settings_intro95.cfg";
+    }
     if (mode == 'F') {
         fe93.interactive = false;
         OSK_LOGI("CTR93 F test start");
@@ -1343,6 +1371,12 @@ static bool fe93_boot(void) {
     bool loaded = fe93_load_settings(&fe93.cfg);
     fe93_clamp(&fe93.cfg);
     fe93_sync_wide();
+    if (mode=='H') {
+        /* Drive the same New Game action as the touchscreen. */
+        fe93.interactive=true;
+        fe93_activate_main(1);
+        return fe93.action==FE93_ACT_PLAY;
+    }
     OSK_LOGI("CTR93 settings %s wide %d invert %d difficulty %d master %d music %d effects %d voice %d",
              loaded ? "loaded" : "defaults", fe93.cfg.wide, fe93.cfg.invert, fe93.cfg.difficulty,
              fe93.cfg.master, fe93.cfg.music, fe93.cfg.effects, fe93.cfg.voice);

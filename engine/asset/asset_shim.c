@@ -64,6 +64,10 @@ struct OskShimHeap {
     u32 size;
     u32 used;
     HeapBlock *free_list;
+#ifdef OSK_CTR
+    struct OskShimHeap *next;
+    size_t extra, reserved;
+#endif
 };
 
 static void heap_unlink(OskShimHeap *h, HeapBlock *b) {
@@ -97,6 +101,10 @@ OskShimHeap *oskshim_heap_create(void *mem, size_t size) {
     h->size = (u32)avail;
     h->used = 0;
     h->free_list = NULL;
+#ifdef OSK_CTR
+    h->next = NULL;
+    h->extra = h->reserved = 0;
+#endif
     HeapBlock *b = (HeapBlock *)h->base;
     memset(b, 0, sizeof *b);
     b->size = (u32)avail;
@@ -105,8 +113,7 @@ OskShimHeap *oskshim_heap_create(void *mem, size_t size) {
     return h;
 }
 
-void *oskshim_heap_alloc(OskShimHeap *h, size_t size) {
-    atomic_fetch_add(&g_alloc_count, 1);
+static void *heap_try_alloc(OskShimHeap *h, size_t size) {
     if (!h || size == 0 || size > 0x7FFFFFFF) return NULL;
     u32 need = (u32)OSK_ALIGN_UP(size, (size_t)16) + HEAP_HDR;
     for (HeapBlock *b = h->free_list; b; b = b->next_free) {
@@ -130,8 +137,67 @@ void *oskshim_heap_alloc(OskShimHeap *h, size_t size) {
     return NULL;
 }
 
+#ifdef OSK_CTR
+/* Only the world cell pool opts in. Each extent is independently coalesced;
+ * streamed data never moves while jobs or the renderer hold references. */
+void oskshim_heap_allow_growth(OskShimHeap *h, size_t extra) { h->extra = extra; }
+size_t oskshim_heap_growth(const OskShimHeap *h) { return h ? h->reserved : 0; }
+void oskshim_heap_release_growth(OskShimHeap *h) {
+    while (h && h->next) {
+        OskShimHeap *block = h->next;
+        h->next = block->next;
+        oskshim_free(block);
+    }
+    if (h) h->reserved = 0;
+}
+#endif
+
+void *oskshim_heap_alloc(OskShimHeap *h, size_t size) {
+    atomic_fetch_add(&g_alloc_count, 1);
+    void *p = heap_try_alloc(h, size);
+#ifdef OSK_CTR
+    if (p || !h || !h->extra || !size || size > h->extra) return p;
+    OskShimHeap *tail = h;
+    while (tail->next) {
+        tail = tail->next;
+        p = heap_try_alloc(tail, size);
+        if (p) return p;
+    }
+    size_t bytes = OSK_ALIGN_UP(size + sizeof(OskShimHeap) + HEAP_HDR + 16, (size_t)64);
+    size_t left = h->extra - h->reserved;
+    if (bytes > left) return NULL;
+    if (bytes < (1u << 20)) bytes = left < (1u << 20) ? left : (1u << 20);
+    void *mem = oskshim_alloc(bytes);
+    if (!mem) return NULL;
+    tail->next = oskshim_heap_create(mem, bytes);
+    if (!tail->next) { oskshim_free(mem); return NULL; }
+    h->reserved += bytes;
+    p = heap_try_alloc(tail->next, size);
+#endif
+    return p;
+}
+
 void oskshim_heap_free(OskShimHeap *h, void *p) {
     if (!h || !p) return;
+#ifdef OSK_CTR
+    if (h->extra && (uintptr_t)p - (uintptr_t)h->base >= h->size) {
+        OskShimHeap *prev = h;
+        while (prev->next) {
+            OskShimHeap *block = prev->next;
+            if ((uintptr_t)p - (uintptr_t)block->base < block->size) {
+                oskshim_heap_free(block, p);
+                if (!block->used) {
+                    prev->next = block->next;
+                    h->reserved -= block->size + (size_t)(block->base - (u8 *)block);
+                    oskshim_free(block);
+                }
+                return;
+            }
+            prev = block;
+        }
+        return;
+    }
+#endif
     HeapBlock *b = (HeapBlock *)((u8 *)p - HEAP_HDR);
     if (b->free) return;
     h->used -= b->size;
@@ -156,10 +222,19 @@ void oskshim_heap_free(OskShimHeap *h, void *p) {
     heap_link(h, b);
 }
 
-size_t oskshim_heap_used(const OskShimHeap *h) { return h ? h->used : 0; }
+size_t oskshim_heap_used(const OskShimHeap *h) {
+    size_t used = h ? h->used : 0;
+#ifdef OSK_CTR
+    while (h && h->next) { h = h->next; used += h->used; }
+#endif
+    return used;
+}
 
 size_t oskshim_heap_largest_free(const OskShimHeap *h) {
     size_t m = 0;
+#ifdef OSK_CTR
+    if (h && h->next) m = oskshim_heap_largest_free(h->next);
+#endif
     for (HeapBlock *b = h ? h->free_list : NULL; b; b = b->next_free)
         if (b->size - HEAP_HDR > m) m = b->size - HEAP_HDR;
     return m;
