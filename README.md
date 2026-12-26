@@ -136,11 +136,6 @@ The **top screen** shows the game world. The **lower touchscreen** is used for t
 | --- | --- |
 | Black screen after launching the CIA | Make sure you use a New Nintendo 3DS/2DS with Luma3DS. Verify that the correct CIA is installed and that 178 MB mode is enabled. |
 | Data fails to load | Check that the contents of `OpenSK58` are directly inside `sdmc:/3ds/OpenSK58/`, not in a nested folder. Verify the files against `OpenSK58.sha256`. |
-| No sound or speech | Check volume and audio settings. Voice dialogue requires a voice archive in the source Skyrim copy and a selected voice language during conversion. |
-| Converter stops or reports errors | Check free disk space, Latin paths, and the presence of `Skyrim.esm` + `Update.esm`. Open `conversion.log` in the output folder for the failed step. |
-| Low FPS in a city or on the cart | Try the `Performance` profile, turn off Wide Mode, or reduce effects in settings. Performance depends on the scene and console revision. |
-| A save will not load | Do not mix data from different versions. Restore `saves/` from a backup and check free space on the SD card. |
-| 3DS Recorder does not start | Recording requires 178 MB mode. Start recording after the game has launched rather than only at console boot. |
 
 ## Developer reference
 
