@@ -8,7 +8,7 @@ OpenSK 3DS — converter for Windows 10 and 11 (x64)
    an installed voice archive. Choose a separate folder and click "Convert".
    Allow space for the output, temporary files and the conversion cache.
    To resume an interrupted conversion, select the same output folder.
-4. When finished, copy the contents of OpenSK58 to 3ds\OpenSK58
+4. When finished, copy the contents of OpenSK to 3ds\OpenSK
    on the memory card with the port installed. Keep a backup.
 
 This exports the Skyrim.esm + Update.esm world and interiors, including geometry,
@@ -25,4 +25,4 @@ Older packs without language93.txt default to Russian. Japanese data uses
 English native controls. All files from the extracted folder are required.
 
 The output folder contains conversion.log and the checksums in
-OpenSK58.sha256. If an error occurs, attach the log to your problem report.
+OpenSK.sha256. If an error occurs, attach the log to your problem report.

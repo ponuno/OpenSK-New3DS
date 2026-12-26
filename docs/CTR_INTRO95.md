@@ -63,8 +63,8 @@ python3 engine/app/ctr/intro95.py --ctr --editor
 
 * `--check-data` отдельно сверяет SHA-256 девяти файлов `records`, `scripts`,
   `quest_ai`, `actor_records`, `player_anims`, `anims`, `world_tamriel`,
-  `navmesh`, `navroute` с `build/world95/Resumed/OpenSK58.sha256`.
-* Без `--editor` используется непосредственно `build/world95/Resumed/OpenSK58`.
+  `navmesh`, `navroute` с `build/world95/Resumed/OpenSK.sha256`.
+* Без `--editor` используется непосредственно `build/world95/Resumed/OpenSK`.
   В этом экспорте нет `chargen.osk`, `chargen_tex.osk`, `voices*.osk`,
   `sounds.osk`, `soundscape.osk`, `music.osk`. Отдельные звуковые пакеты
   `build/audio89` в замерах не подключались. Реплики без звука могут идти
@@ -86,7 +86,7 @@ python3 engine/app/ctr/intro95.py --ctr --editor
 
 Для будущей тестовой сборки первый байт `sdmc:/OpenSK93.mode` — ASCII `I`
 без BOM. Выбрать «Новая игра». Для возврата к обычному запуску убрать режим.
-`intro95-saves/` и `settings_intro95.cfg` находятся под `3ds/OpenSK58/`.
+`intro95-saves/` и `settings_intro95.cfg` находятся под `3ds/OpenSK/`.
 В игровом мире START завершает тест. В полном редакторе START открывает
 подтверждение, A принимает. Без данных редактора на нижнем экране появится
 выбор расы ядра: ←/→, затем A. Принять выбор должен игрок.

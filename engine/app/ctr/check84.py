@@ -55,7 +55,7 @@ upper=Image.new("RGB",(800,480))
 for i,menu in enumerate(("statsmenu","magicmenu","inventorymenu","map")):
     record=re.search(rf"CTR84 menu {i+1} movie (\d+) vertices (\d+)",log)
     assert record and int(record[2])>0,menu
-    if any((sd/"3ds/OpenSK58"/(menu+ext)).exists() for ext in (".oswf",".oswz")):
+    if any((sd/"3ds/OpenSK"/(menu+ext)).exists() for ext in (".oswf",".oswz")):
         assert record[1]=="1" and int(record[2])>6,menu
     print(menu, "movie" if record[1]=="1" else "fallback")
     image=Image.frombytes("RGB",(400,240),(sd/f"upper84-{i+1}.bgr").read_bytes(),"raw","BGR")

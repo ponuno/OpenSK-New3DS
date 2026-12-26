@@ -58,7 +58,7 @@ def write(path, text):
 
 def entries(out):
     result = {}
-    for line in (out/"OpenSK58.sha256").read_text(encoding="utf-8-sig").splitlines():
+    for line in (out/"OpenSK.sha256").read_text(encoding="utf-8-sig").splitlines():
         match = re.fullmatch(r"([0-9a-fA-F]{64})  ([a-zA-Z0-9_.-]+)", line)
         if not match or match[2].endswith(".") or match[2].lower() in result:
             raise ValueError("Invalid or duplicate SHA-256 entry: " + line)
@@ -73,7 +73,7 @@ def verify(out, expected=None):
     if expected is not None and manifest != {k.lower(): v for k, v in expected.items()}:
         raise ValueError("Published manifest differs from conversion")
     errors = []
-    folder = (out/"OpenSK58").absolute()
+    folder = (out/"OpenSK").absolute()
     if folder.resolve() != folder:
         raise ValueError("Linked output folder")
     rows = []

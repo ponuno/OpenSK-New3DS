@@ -2,7 +2,7 @@
 
 Sources, in order:
   * a `meshes/interface/logo/logo.nif` OSKM entry inside the Azahar
-    `3ds/OpenSK58/menu_meshes.osk` pack, when that pack carries one;
+    `3ds/OpenSK/menu_meshes.osk` pack, when that pack carries one;
   * otherwise the untouched NIF from `Skyrim - Meshes.bsa` (Update.bsa may
     override it), parsed here; and
   * the material's original DDS textures (`logo02_d.dds`, `logo02_n.dds`)
@@ -1092,7 +1092,7 @@ def render_mesh(mesh: Mesh, diffuse_tex: np.ndarray, normal_tex: Optional[np.nda
 def default_azahar_pack() -> Path:
     appdata = os.environ.get("APPDATA")
     base = Path(appdata) if appdata else Path.home() / ".local" / "share"
-    return base / "Azahar" / "sdmc" / "3ds" / "OpenSK58" / "menu_meshes.osk"
+    return base / "Azahar" / "sdmc" / "3ds" / "OpenSK" / "menu_meshes.osk"
 
 
 def load_logo_mesh(data: SkyrimData, pack_path: Optional[Path]) -> Mesh:

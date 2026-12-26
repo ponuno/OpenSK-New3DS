@@ -128,7 +128,7 @@ about 3.13 GiB (3.36 GB) with the base packs. `audio_voices.sh` needs
 `records.osk` and `actor_records.osk` from the same install (the 3rd argument,
 defaults to the output directory).
 
-Copy the packs next to `ui_records.osk` and the SWFs in `3ds/OpenSK58`
+Copy the packs next to `ui_records.osk` and the SWFs in `3ds/OpenSK`
 (`sounds.osk music.osk voices.osk voices_quests.osk voices_generic.osk
 soundscape.osk combatsnd.osk`). `app.c` mounts the five main packs (5/5 in
 the `app: audio ok` line); `soundscape.osk` is the 6th and `combatsnd.osk`

@@ -55,7 +55,7 @@ def main():
     dump_args(args, out, stages)
     mode = os.environ.get("CTR_FAKE_MODE", "success")
     delay = float(os.environ.get("CTR_FAKE_DELAY", "0.04"))
-    print("Skyrim LE:", args.data, "→", out / "OpenSK58", flush=True)
+    print("Skyrim LE:", args.data, "→", out / "OpenSK", flush=True)
     if unknown:
         print("Ошибка: Неизвестный этап: " + args.stages, file=sys.stderr, flush=True)
         return 1
@@ -78,7 +78,7 @@ def main():
             print("  …ожидание отмены", flush=True)
         return 0
     work = out / ".ctr93-work"
-    target = out / "OpenSK58"
+    target = out / "OpenSK"
     source = work / "source.txt"
     if source.exists() and source.read_text(encoding="utf8") != str(args.data):
         print("Ошибка: Рабочая папка относится к другой установке Skyrim", file=sys.stderr, flush=True)
@@ -129,7 +129,7 @@ def main():
                 print(sha, name, flush=True)
                 if slow:
                     time.sleep(0.03)
-            (out / "OpenSK58.sha256").write_text(
+            (out / "OpenSK.sha256").write_text(
                 "".join("%s  %s\n" % (sha, name) for name, _, sha in manifest), encoding="utf8")
             continue
         print("  %s: тестовый вывод, файлов: %d" % (stage, len(payload_names(stage))), flush=True)

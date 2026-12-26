@@ -1,7 +1,7 @@
 # Полный мир Skyrim LE для Windows → New 3DS
 
 Вход — локальная Skyrim 2011 (`Skyrim.esm` + `Update.esm`, штатные BSA и
-таблицы строк). Выход — содержимое `OpenSK58` и `OpenSK58.sha256` рядом.
+таблицы строк). Выход — содержимое `OpenSK` и `OpenSK.sha256` рядом.
 Эта ветка конвертации запускается через **portable93.py**, не через старый
 `engine/app/ctr/convert93.py`. В готовой распакованной сборке:
 
@@ -67,7 +67,7 @@
   поверх нового комплекта. Порядок `engine/app/app.c`: `world_tamriel.osk`,
   `world_tamriel_batched.osk`, `worlds.osk` (другие миры уже с батчами),
   `interiors.osk`, `meshes.osk`, `meshes_lodblk.osk`. Отдельного монтирования
-  `worlds_batched.osk` нет. Устанавливать с совместимым портом в `3ds/OpenSK58`.
+  `worlds_batched.osk` нет. Устанавливать с совместимым портом в `3ds/OpenSK`.
 
 ## Необязательный предрасчёт комнат `rooms95.bin` v1
 
@@ -105,8 +105,8 @@ g++ -DOSK_HOST=1 -DNOMINMAX -D_WIN32_WINNT=0x0601 -DWIN32_LEAN_AND_MEAN -D_USE_M
   C:/msys64/ucrt64/lib/binmode.o "$b/generated/utf8_manifest.o" `
   "$b/CMakeFiles/osk_win32_compat.dir/compat/win32/osk_win32_compat.c.obj" `
   "-L$b/engine" -static -losk_asset -losk_platform -losk_core -lpthread -o "$b/check_world95.exe"
-& "$b/check_world95.exe" 'D:\LE-export\OpenSK58'
-python -B tools/ctr-converter/check_lod.py 'D:\LE-export\OpenSK58\oct94.bin'
+& "$b/check_world95.exe" 'D:\LE-export\OpenSK'
+python -B tools/ctr-converter/check_lod.py 'D:\LE-export\OpenSK\oct94.bin'
 ```
 
 Прогон `build/world95/Resumed` (русская LE, Balanced, продолжен с проверенными

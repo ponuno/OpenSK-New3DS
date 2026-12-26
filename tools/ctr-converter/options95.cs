@@ -50,7 +50,7 @@ namespace OpenSkPortable
             _tips.SetToolTip(_profile, "Controls character detail, baked shading and textures.\nShading rays per vertex: 4 / 10 / 24. Effect sprites: 32 / 64 / 128.\nWorld texture limits (base / hero / normal):\nPerformance 128 / 256 / 64\nBalanced 256 / 512 / 128\nQuality 512 / 1024 / 256\n3DS atlas: 64 / 128 (64 for distant terrain) / 128. Interface: 128.");
             _tips.SetToolTip(_mode, "Redo forces one stage in addition to changed or missing stages.");
             _tips.SetToolTip(_sd, "Look for 3DS folders on local drives and check free space. Read only.");
-            _tips.SetToolTip(_verify, "Verify the output against OpenSK58.sha256 without Skyrim.");
+            _tips.SetToolTip(_verify, "Verify the output against OpenSK.sha256 without Skyrim.");
             _profile.SelectedIndexChanged += delegate { UpdateSpace(); };
             _voice.SelectedIndexChanged += delegate {
                 if (_voice.SelectedIndex > 0 && !_mode.Items.Contains("Redo voices")) _mode.Items.Add("Redo voices");
@@ -64,9 +64,9 @@ namespace OpenSkPortable
             _sd.Click += delegate { FindCards(); };
             _verify.Click += delegate {
                 string path = NormalizeInput(_outputInput.Value);
-                if (path.Length == 0 || !File.Exists(Path.Combine(path, "OpenSK58.sha256")))
+                if (path.Length == 0 || !File.Exists(Path.Combine(path, "OpenSK.sha256")))
                 {
-                    ShowValidationError("Select the folder containing OpenSK58.sha256.", _outputInput);
+                    ShowValidationError("Select the folder containing OpenSK.sha256.", _outputInput);
                     return;
                 }
                 StartRun("", Path.GetFullPath(path), Path.Combine(_exeDir, "python", "python.exe"), true);
@@ -206,7 +206,7 @@ namespace OpenSkPortable
                 catch (UnauthorizedAccessException) { }
             }
             MessageBox.Show(this, cards.Count == 0 ? "No drives with Nintendo 3DS, 3ds or boot.firm found." :
-                string.Join("\n", cards) + "\n\nCopy OpenSK58 to 3ds\\OpenSK58 after verification.", "3DS SD candidates");
+                string.Join("\n", cards) + "\n\nCopy OpenSK to 3ds\\OpenSK after verification.", "3DS SD candidates");
         }
     }
 }

@@ -10,7 +10,7 @@ static C3D_Tex clouds,water_tex;
 static unsigned sky_frames,tree_cards,building_cards,wet_cells;
 static FILE *open_data_file(const char *name,const char *mode) {
     char path[96];
-    snprintf(path,sizeof path,"sdmc:/3ds/OpenSK58/%s",name);
+    snprintf(path,sizeof path,"sdmc:/3ds/OpenSK/%s",name);
     return fopen(path,mode);
 }
 static void record(const char *msg,bool unused) { (void)unused; OSK_LOGI("CTR91 %s",msg); }

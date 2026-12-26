@@ -398,10 +398,10 @@ namespace OpenSkCtrConverter
                 started = form.TryStart(false, out err);
                 Check("validation: output inside Skyrim folder blocked", !started && err != null && err.Contains("внутри папки игры"), err);
 
-                form.SetTestEnvironment(_sandboxRepo, _pythonPath, _pythonVersion, _dataDir, Path.Combine(_sandbox, "x", "OpenSK58"));
+                form.SetTestEnvironment(_sandboxRepo, _pythonPath, _pythonVersion, _dataDir, Path.Combine(_sandbox, "x", "OpenSK"));
                 form.SetStagesForTest("title", "package");
                 started = form.TryStart(false, out err);
-                Check("validation: output named OpenSK58 blocked", !started && err != null && err.Contains("OpenSK58"), err);
+                Check("validation: output named OpenSK blocked", !started && err != null && err.Contains("OpenSK"), err);
 
                 form.SetTestEnvironment(_sandboxRepo, _pythonPath, _pythonVersion, _dataDir, "C:\\");
                 form.SetStagesForTest("title", "package");
@@ -426,8 +426,8 @@ namespace OpenSkCtrConverter
 
                 // ---------- banner: patch vs no-world vs work-only ----------
                 string outExisting = Path.Combine(_sandbox, "out-existing");
-                Directory.CreateDirectory(Path.Combine(outExisting, @"OpenSK58"));
-                File.WriteAllText(Path.Combine(outExisting, @"OpenSK58\world_tamriel.osk"), "fake existing world marker", new UTF8Encoding(false));
+                Directory.CreateDirectory(Path.Combine(outExisting, @"OpenSK"));
+                File.WriteAllText(Path.Combine(outExisting, @"OpenSK\world_tamriel.osk"), "fake existing world marker", new UTF8Encoding(false));
                 form.SetTestEnvironment(_sandboxRepo, _pythonPath, _pythonVersion, _dataDir, outExisting);
                 form.SetStagesForTest("ui", "title", "package");
                 Check("banner: existing install gives patch export", form.BannerKind == BannerKind.Patch && form.BannerTitle.Contains("Патч-экспорт") &&
@@ -437,7 +437,7 @@ namespace OpenSkCtrConverter
                 form.SetStagesForTest("core", "effects", "maps", "ui", "title", "package");
                 Check("banner: existing install + world stages is still patch/no-world", form.BannerKind == BannerKind.Patch && form.BannerTitle.Contains("без мира"));
                 form.SetStagesForTest("title");
-                Check("banner: package off shows work-only state", form.BannerKind == BannerKind.WorkOnly && form.BannerTitle.Contains("экспорт в OpenSK58 отключён") && form.BannerDetail.Contains(".ctr93-work"), form.BannerTitle + " | " + form.BannerDetail);
+                Check("banner: package off shows work-only state", form.BannerKind == BannerKind.WorkOnly && form.BannerTitle.Contains("экспорт в OpenSK отключён") && form.BannerDetail.Contains(".ctr93-work"), form.BannerTitle + " | " + form.BannerDetail);
                 form.SetStagesForTest("title", "package");
                 form.SetTestEnvironment(_sandboxRepo, _pythonPath, _pythonVersion, _dataDir, outPreview);
                 Check("banner: fresh output shows no-world state", form.BannerKind == BannerKind.NoWorld && form.BannerTitle.Contains("Экспорт без мира") &&
@@ -480,8 +480,8 @@ namespace OpenSkCtrConverter
 
                 // ---------- patch export: title + package into existing install ----------
                 string outPatch = Path.Combine(_sandbox, "out-patch");
-                Directory.CreateDirectory(Path.Combine(outPatch, @"OpenSK58"));
-                string worldPath = Path.Combine(outPatch, @"OpenSK58\world_tamriel.osk");
+                Directory.CreateDirectory(Path.Combine(outPatch, @"OpenSK"));
+                string worldPath = Path.Combine(outPatch, @"OpenSK\world_tamriel.osk");
                 File.WriteAllText(worldPath, "existing world marker - must stay untouched", new UTF8Encoding(false));
                 ResetFakeMode("success");
                 form.SetTestEnvironment(_sandboxRepo, _pythonPath, _pythonVersion, _dataDir, outPatch);
@@ -498,10 +498,10 @@ namespace OpenSkCtrConverter
                 Check("patch: title and package done with timing", patchRows.Count == 2 && patchRows[0].Key == "title" && patchRows[0].State == StageState.Done &&
                     patchRows[1].Key == "package" && patchRows[1].State == StageState.Done && patchRows[0].Seconds >= 0.0, RowsSummary(patchRows));
                 Check("patch: args title,package", ArgsMatch(_argsFile, _dataDir, outPatch, "title,package", false, _sandboxRepo));
-                Check("patch: title93.bin exported", File.Exists(Path.Combine(outPatch, @"OpenSK58\title93.bin")));
+                Check("patch: title93.bin exported", File.Exists(Path.Combine(outPatch, @"OpenSK\title93.bin")));
                 Check("patch: world file untouched", File.Exists(worldPath) && File.ReadAllText(worldPath).Contains("must stay untouched"));
                 Check("patch: work markers and manifest", File.Exists(Path.Combine(outPatch, @".ctr93-work\title.sha256")) &&
-                    File.ReadAllText(Path.Combine(outPatch, "OpenSK58.sha256")).Contains("title93.bin"));
+                    File.ReadAllText(Path.Combine(outPatch, "OpenSK.sha256")).Contains("title93.bin"));
                 Check("patch: log shows exported file and done", form.LogContent.Contains("title93.bin") && form.LogContent.Contains("Готово"));
                 Check("patch: banner remains patch after run", form.BannerKind == BannerKind.Patch, form.BannerTitle + " | " + form.BannerDetail);
 
@@ -547,15 +547,15 @@ namespace OpenSkCtrConverter
                     "open=" + form.OpenButtonEnabled + " cancel=" + form.CancelButtonEnabled);
                 Check("full: args include ui stage", ArgsMatch(_argsFile, _dataDir, outFull, "core,effects,maps,ui,title,package", false, _sandboxRepo));
                 Check("full: exported 33 files", form.ExportedFiles == 33, form.ExportedFiles.ToString());
-                Check("full: status says export without world", form.StatusText.Contains("экспорт без мира в OpenSK58") && form.StatusText.Contains("файлов: 33"), form.StatusText);
+                Check("full: status says export without world", form.StatusText.Contains("экспорт без мира в OpenSK") && form.StatusText.Contains("файлов: 33"), form.StatusText);
                 List<StageRow> fullRows = form.RowsCopy();
                 Check("full: all rows done, progress 100", fullRows.Count == 6 && AllState(fullRows, StageState.Done) && form.ProgressPercent == 100, RowsSummary(fullRows));
-                Check("full: ui artifacts exported (24 movies)", File.Exists(Path.Combine(outFull, @"OpenSK58\movie01.oswz")) &&
-                    File.Exists(Path.Combine(outFull, @"OpenSK58\movie24.oswz")) && File.Exists(Path.Combine(outFull, @"OpenSK58\title93.bin")) &&
-                    File.Exists(Path.Combine(outFull, @"OpenSK58\records.osk")));
-                Check("full: world file was not created", !File.Exists(Path.Combine(outFull, @"OpenSK58\world_tamriel.osk")));
-                Check("full: manifest has 33 lines", File.Exists(Path.Combine(outFull, "OpenSK58.sha256")) &&
-                    File.ReadAllLines(Path.Combine(outFull, "OpenSK58.sha256")).Length == 33);
+                Check("full: ui artifacts exported (24 movies)", File.Exists(Path.Combine(outFull, @"OpenSK\movie01.oswz")) &&
+                    File.Exists(Path.Combine(outFull, @"OpenSK\movie24.oswz")) && File.Exists(Path.Combine(outFull, @"OpenSK\title93.bin")) &&
+                    File.Exists(Path.Combine(outFull, @"OpenSK\records.osk")));
+                Check("full: world file was not created", !File.Exists(Path.Combine(outFull, @"OpenSK\world_tamriel.osk")));
+                Check("full: manifest has 33 lines", File.Exists(Path.Combine(outFull, "OpenSK.sha256")) &&
+                    File.ReadAllLines(Path.Combine(outFull, "OpenSK.sha256")).Length == 33);
                 Check("full: log shows movie and completion", form.LogContent.Contains("movie24.oswz") && form.LogContent.Contains("Готово"));
                 Check("full: banner after run still no-world (now with completed list)", form.BannerKind == BannerKind.NoWorld && form.BannerDetail.Contains("world_tamriel.osk"), form.BannerDetail);
 
@@ -643,7 +643,7 @@ namespace OpenSkCtrConverter
                 PumpFor(250);
                 Check("unicode: run with spaces and Cyrillic paths succeeds", waitCyr && form.Outcome == RunOutcome.Success, form.StatusText + " / " + err);
                 Check("unicode: args preserved exactly", ArgsMatch(_argsFile, cyrData, cyrOut, "title,package", false, _sandboxRepo));
-                Check("unicode: exported file exists on disk", File.Exists(Path.Combine(cyrOut, @"OpenSK58\title93.bin")));
+                Check("unicode: exported file exists on disk", File.Exists(Path.Combine(cyrOut, @"OpenSK\title93.bin")));
                 Check("unicode: UTF-8 output decoded in log", form.LogContent.Contains("тестовый вывод") && form.LogContent.Contains("Готово"));
 
                 // ---------- window layout sanity ----------
@@ -757,8 +757,8 @@ namespace OpenSkCtrConverter
                 Directory.CreateDirectory(demoData);
                 File.WriteAllText(Path.Combine(demoData, "Skyrim.esm"), "", new UTF8Encoding(false));
                 string demoOut = Path.Combine(demo, "output");
-                Directory.CreateDirectory(Path.Combine(demoOut, @"OpenSK58"));
-                File.WriteAllText(Path.Combine(demoOut, @"OpenSK58\world_tamriel.osk"),
+                Directory.CreateDirectory(Path.Combine(demoOut, @"OpenSK"));
+                File.WriteAllText(Path.Combine(demoOut, @"OpenSK\world_tamriel.osk"),
                     "placeholder: existing install marker (demo only)\n", new UTF8Encoding(false));
 
                 ResetFakeMode("slow");

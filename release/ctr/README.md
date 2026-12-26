@@ -50,23 +50,23 @@ Use simple paths with Latin characters for the game, converter, and output folde
 3. Choose a **quality profile**: `Performance`, `Balanced`, or `Quality`.
 4. Choose the text language. Optionally enable voice dialogue and select a voice language.
 5. Select a separate **output folder** and start the conversion. Conversion can take a while; keep the window open and check that enough disk space is free.
-6. Wait for completion. The output folder will contain **`OpenSK58`** and **`OpenSK58.sha256`**.
+6. Wait for completion. The output folder will contain **`OpenSK`** and **`OpenSK.sha256`**.
 
 > [!TIP]
 > The text language is selected in the converter. Menu and HUD language can be changed in the game settings. If your Skyrim copy does not contain the selected language, the converter reports it in `conversion.log`.
 
 > [!WARNING]
-> Do not mix files from different converter runs or versions. Always copy the complete `OpenSK58` folder together with `OpenSK58.sha256`. Do not copy the Skyrim `Data` folder into it.
+> Do not mix files from different converter runs or versions. Always copy the complete `OpenSK` folder together with `OpenSK.sha256`. Do not copy the Skyrim `Data` folder into it.
 
 ### 3. Copy the output to the SD card
 
-Create `3ds/OpenSK58/` at the root of the SD card and copy the **contents** of the converted `OpenSK58` folder into it. An extra nested folder will prevent the game from finding the data.
+Create `3ds/OpenSK/` at the root of the SD card and copy the **contents** of the converted `OpenSK` folder into it. An extra nested folder will prevent the game from finding the data.
 
 ```text
 SD card/
 └── 3ds/
-    └── OpenSK58/
-        ├── OpenSK58.sha256
+    └── OpenSK/
+        ├── OpenSK.sha256
         ├── language93.txt
         ├── worlds.osk
         ├── world_tamriel.osk
@@ -78,7 +78,7 @@ SD card/
         └── saves/               (created by the game)
 ```
 
-Install `OpenSK-Skyrim-New3DS.cia` from the SD card with FBI. The CIA is only needed for installation and may be removed afterwards. Before replacing data during an update, back up `3ds/OpenSK58`, especially `saves/`.
+Install `OpenSK-Skyrim-New3DS.cia` from the SD card with FBI. The CIA is only needed for installation and may be removed afterwards. Before replacing data during an update, back up `3ds/OpenSK`, especially `saves/`.
 
 ### 4. Launch and play
 
@@ -122,20 +122,20 @@ The **top screen** shows the game world. The **lower touchscreen** is used for t
 
 ## Updating
 
-1. Back up `3ds/OpenSK58/`, especially `saves/` and any `settings_intro95.cfg` / `.oss` files.
+1. Back up `3ds/OpenSK/`, especially `saves/` and any `settings_intro95.cfg` / `.oss` files.
 2. Install the new CIA with FBI. Existing data and saves remain in place.
-3. Check the release notes. If the data format or converter changed, reconvert and replace **all** files in `OpenSK58` from the new run.
+3. Check the release notes. If the data format or converter changed, reconvert and replace **all** files in `OpenSK` from the new run.
 4. The CTR save image buffer is **1 MiB**. Do not power off the console while a save is being written.
 
 > [!WARNING]
-> Never replace only part of `OpenSK58`. If `OpenSK58.sha256` changed, use the complete set from one conversion.
+> Never replace only part of `OpenSK`. If `OpenSK.sha256` changed, use the complete set from one conversion.
 
 ## Troubleshooting
 
 | Problem | What to check |
 | --- | --- |
 | Black screen after launching the CIA | Make sure you use a New Nintendo 3DS/2DS with Luma3DS. Verify that the correct CIA is installed and that 178 MB mode is enabled. |
-| Data fails to load | Check that the contents of `OpenSK58` are directly inside `sdmc:/3ds/OpenSK58/`, not in a nested folder. Verify the files against `OpenSK58.sha256`. |
+| Data fails to load | Check that the contents of `OpenSK` are directly inside `sdmc:/3ds/OpenSK/`, not in a nested folder. Verify the files against `OpenSK.sha256`. |
 | No sound or speech | Check volume and audio settings. Voice dialogue requires a voice archive in the source Skyrim copy and a selected voice language during conversion. |
 | Converter stops or reports errors | Check free disk space, Latin paths, and the presence of `Skyrim.esm` + `Update.esm`. Open `conversion.log` in the output folder for the failed step. |
 | Low FPS in a city or on the cart | Try the `Performance` profile, turn off Wide Mode, or reduce effects in settings. Performance depends on the scene and console revision. |
@@ -173,7 +173,7 @@ Stage public files without game data:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File release\ctr\package_release.ps1 `
-  -Cia build\ctr-save113\OpenSK-Skyrim-New3DS.cia `
+  -Cia build\ctr-opensk\OpenSK-Skyrim-New3DS.cia `
   -ConverterZip build\OpenSK-3DS-Windows-x64.zip
 ```
 
@@ -199,7 +199,7 @@ Many tests run on a PC with synthetic data. Real-archive scenarios require envir
 
 - **[OpenSK-Vita](https://github.com/j-w-i/OpenSK-Vita)** — shared engine and converter, base version 1.1.3.
 - **saliam** — “Skyrim logo” model for the 3D HOME Menu banner (CC BY 4.0).
-- **devkitPro, libctru, Citro3D, and OpenDSP** — 3DS development tools, graphics, and audio.
+- **devkitPro, libctru, Citro3D, and [OpenDSP](https://github.com/Cellenseres/OpenDSP)** — 3DS development tools, graphics, and audio.
 - **meshoptimizer and FFmpeg** — geometry processing and media handling.
 
 See [CREDITS.md](CREDITS.md) and the licence files inside the converter ZIP for full attributions.

@@ -75,7 +75,7 @@ def main():
     if output.is_relative_to(data) or output.name.lower() in ("opensk58","opensk") or output==Path(output.anchor):
         raise ValueError("Выберите отдельную рабочую папку вне игры и установленного порта")
     work=output/".ctr93-work"
-    target=output/"OpenSK58"
+    target=output/"OpenSK"
     selected=set(args.stages.split(","))
     if not selected.issubset(STAGES):
         raise ValueError("Неизвестный этап: "+args.stages)
@@ -148,7 +148,7 @@ def main():
                     raise IOError(tmp)
                 tmp.replace(target/name)
                 print(sha,name,flush=True)
-            (output/"OpenSK58.sha256").write_text("".join(f"{sha}  {name}\n" for name,_,sha in manifest))
+            (output/"OpenSK.sha256").write_text("".join(f"{sha}  {name}\n" for name,_,sha in manifest))
             continue
         marker(stage).unlink(missing_ok=True)
         if stage=="core":

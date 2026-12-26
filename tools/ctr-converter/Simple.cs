@@ -1314,7 +1314,7 @@ namespace OpenSkPortable
             _lblData = MakeLabel("Skyrim LE Data folder", _fontLabel, Ui.LabelInk, ContentAlignment.MiddleLeft);
             _lblDataNote = MakeLabel("contains Skyrim.esm", _fontSmall, Ui.Muted, ContentAlignment.MiddleRight);
             _lblOutput = MakeLabel("Output folder", _fontLabel, Ui.LabelInk, ContentAlignment.MiddleLeft);
-            _lblOutputNote = MakeLabel("OpenSK58 is created inside", _fontSmall, Ui.Muted, ContentAlignment.MiddleRight);
+            _lblOutputNote = MakeLabel("OpenSK is created inside", _fontSmall, Ui.Muted, ContentAlignment.MiddleRight);
             _lblAuto = MakeLabel("", _fontSmall, Ui.Muted, ContentAlignment.MiddleLeft);
             _lblAuto.AutoEllipsis = true;
             _statusLabel = MakeLabel("Ready to convert", _fontStatus, Ui.Ink, ContentAlignment.MiddleLeft);
@@ -1326,7 +1326,7 @@ namespace OpenSkPortable
             _sep.TabStop = false;
 
             _dataInput = new InputBox("Select the Skyrim (2011) Data folder", _fontField);
-            _outputInput = new InputBox("Separate folder for OpenSK58", _fontField);
+            _outputInput = new InputBox("Separate folder for OpenSK", _fontField);
             _dataInput.InputTabIndex = 0;
             _outputInput.InputTabIndex = 2;
 
@@ -1406,7 +1406,7 @@ namespace OpenSkPortable
 
             _tips.SetToolTip(_dataInput, "Skyrim LE (2011) Data folder containing Skyrim.esm.\nYou can also select the Skyrim root folder — the Data subfolder will be detected automatically.");
             _tips.SetToolTip(_btnBrowseData, "Select the Skyrim LE Data folder");
-            _tips.SetToolTip(_outputInput, "Separate output folder. OpenSK58, conversion.log and OpenSK58.sha256 will be created inside.");
+            _tips.SetToolTip(_outputInput, "Separate output folder. OpenSK, conversion.log and OpenSK.sha256 will be created inside.");
             _tips.SetToolTip(_btnBrowseOutput, "Select a separate output folder");
             _tips.SetToolTip(_btnConvert, "Start conversion (Enter)");
             _tips.SetToolTip(_btnCancel, "Stop conversion (Esc)");
@@ -1696,10 +1696,9 @@ namespace OpenSkPortable
             if (File.Exists(dir)) { error = "There is a file at this path. Choose a folder for the output."; return; }
             if (IsDriveRoot(full)) { error = "The drive root cannot be used — choose a separate output folder."; return; }
             string name = Path.GetFileName(dir);
-            if (string.Equals(name, "OpenSK", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(name, "OpenSK58", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(name, "OpenSK", StringComparison.OrdinalIgnoreCase))
             {
-                error = "The folder name OpenSK or OpenSK58 is not allowed — choose another folder.";
+                error = "The folder name OpenSK is not allowed — choose another folder.";
                 return;
             }
             if (IsSameOrInside(dir, dataDir))
@@ -1893,7 +1892,7 @@ namespace OpenSkPortable
             if (IsBusy) return;
             using (FolderBrowserDialog dlg = new FolderBrowserDialog())
             {
-                dlg.Description = "Select a separate output folder (OpenSK58 will be created inside)";
+                dlg.Description = "Select a separate output folder (OpenSK will be created inside)";
                 dlg.ShowNewFolderButton = true;
                 string start = "";
                 string current = NormalizeInput(_outputInput.Value);
@@ -2029,7 +2028,7 @@ namespace OpenSkPortable
             _elapsedLabel.Text = "Time: 0:00";
             _bar.State = BarState.Running;
             _bar.Value = 0.0;
-            ShowNotice(NoticeKind.Info, verify ? "Comparing exported files with OpenSK58.sha256." : "Checking sources and cached stages. See the log for details.");
+            ShowNotice(NoticeKind.Info, verify ? "Comparing exported files with OpenSK.sha256." : "Checking sources and cached stages. See the log for details.");
 
             _log.Clear();
             AppendLog("OpenSK 3DS — portable converter", LogBlue, true);
@@ -2291,9 +2290,9 @@ namespace OpenSkPortable
                     UpdateControls();
                     return;
                 }
-                ShowNotice(NoticeKind.Success, "SHA-256 verified. Copy OpenSK58 to 3ds\\OpenSK58. See missing-assets.txt.");
-                _tips.SetToolTip(_notice, "Conversion finished in " + FormatElapsed(elapsed) + ".\nResult: " + Path.Combine(_runOutputDir, "OpenSK58") +
-                    "\nCopy the contents of OpenSK58 to 3ds\\OpenSK58 on the memory card, keeping a backup.");
+                ShowNotice(NoticeKind.Success, "SHA-256 verified. Copy OpenSK to 3ds\\OpenSK. See missing-assets.txt.");
+                _tips.SetToolTip(_notice, "Conversion finished in " + FormatElapsed(elapsed) + ".\nResult: " + Path.Combine(_runOutputDir, "OpenSK") +
+                    "\nCopy the contents of OpenSK to 3ds\\OpenSK on the memory card, keeping a backup.");
                 AppendLog("Conversion completed successfully in " + FormatElapsed(elapsed) + ".", LogGreen, true);
             }
             else
@@ -2428,8 +2427,8 @@ namespace OpenSkPortable
                 _elapsedLabel.Text = "Time: 2:14";
                 _bar.State = BarState.Success;
                 _bar.Value = 1.0;
-                ShowNotice(NoticeKind.Success, "Done: the result is in the OpenSK58 folder — copy it to 3ds\\OpenSK58.");
-                _tips.SetToolTip(_notice, "Conversion finished in 2:14.\nResult: " + demoOut + "\\OpenSK58\nCopy the contents of OpenSK58 to 3ds\\OpenSK58 on the memory card, keeping a backup.");
+                ShowNotice(NoticeKind.Success, "Done: the result is in the OpenSK folder — copy it to 3ds\\OpenSK.");
+                _tips.SetToolTip(_notice, "Conversion finished in 2:14.\nResult: " + demoOut + "\\OpenSK\nCopy the contents of OpenSK to 3ds\\OpenSK on the memory card, keeping a backup.");
             }
             else if (d == "error")
             {

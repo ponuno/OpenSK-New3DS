@@ -41,7 +41,7 @@
 
 ```
 python -m pip install numpy etcpak texture2ddecoder
-python engine/app/ctr/etc109.py H:\3ds\OpenSK58\land55.bin build/land109.etc
+python engine/app/ctr/etc109.py H:\3ds\OpenSK\land55.bin build/land109.etc
 ```
 
 Для Azahar использовать `test.ps1 -World95 Gpu109`. Скрипт временно копирует
@@ -143,7 +143,7 @@ python engine/app/ctr/check_cart111.py $env:CTR_CHECK_OUT
 
 ### Обычное прохождение
 
-1. Сохранить предыдущий каталог `3ds/OpenSK58` целиком и старый `OpenSK93.txt`.
+1. Сохранить предыдущий каталог `3ds/OpenSK` целиком и старый `OpenSK93.txt`.
    Для чистого прогона использовать отдельный набор данных с `worlds.osk`,
    `chargen.osk` и `chargen_tex.osk`. Проверить SHA-256 по манифесту конвертера.
    В корне SD не должно быть `OpenSK93.mode`. Не зажимать L/R при запуске.

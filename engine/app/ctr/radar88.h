@@ -13,9 +13,9 @@ static struct {
 } relief96;
 static void loadplates88(void) {
     relief96.valid=false;
-    chart88=fopen("sdmc:/3ds/OpenSK58/radar88.bin","rb");
+    chart88=fopen("sdmc:/3ds/OpenSK/radar88.bin","rb");
     for (int i=0;i<4;i++) tiles88[i].tag=-1;
-    plates_file88=fopen("sdmc:/3ds/OpenSK58/panels88.bin","rb");
+    plates_file88=fopen("sdmc:/3ds/OpenSK/panels88.bin","rb");
     if (!plates_file88) return;
     /* Keep one plate, not all six: the bottom screen changes plates only
        when the player changes tabs. Linear memory leaves the small normal

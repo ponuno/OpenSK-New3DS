@@ -2,7 +2,7 @@
 
 `osk-ctr DATA Horizon OUTPUT` создаёт `oct94.bin`. В Windows это часть этапа
 `maps` (`portable93.py` и `convert93.py`); после обновления инструментов заново
-выполните `maps`, затем `package`. Файл входит в `OpenSK58.sha256`.
+выполните `maps`, затем `package`. Файл входит в `OpenSK.sha256`.
 Стадия не использует маркеры Vita `STAGE_FORMAT`. Для portable пересоберите
 `native_build.ps1` и архив `package93.py`. Нужна базовая установка с LAND,
 `height26.bin`, `ridge74.bin`, небом, водой и ближними 3D-моделями.

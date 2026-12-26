@@ -25,7 +25,7 @@ static void close_fx88(void) {
     nfx88=0;
 }
 static void open_fx88(void) {
-    file88=fopen("sdmc:/3ds/OpenSK58/magic88.bin","rb");
+    file88=fopen("sdmc:/3ds/OpenSK/magic88.bin","rb");
     if (!file88) return;
     unsigned count=0;
     if (fread(&count,4,1,file88)!=1 || count>128) goto bad;

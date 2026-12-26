@@ -103,7 +103,7 @@ static bool fx95_load(OskFile *f) {
 
 static void fx95_init(void) {
     OskFile file;
-    if (osk_file_open(&file, "sdmc:/3ds/OpenSK58/fx95.bin") != OSK_OK) return;
+    if (osk_file_open(&file, "sdmc:/3ds/OpenSK/fx95.bin") != OSK_OK) return;
     if (!fx95_load(&file)) {
         fx95_shutdown();
         OSK_LOGI("CTR95 FX fallback");

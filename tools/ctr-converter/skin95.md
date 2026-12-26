@@ -6,7 +6,7 @@
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools/ctr-converter/build_skin95.ps1 -WithCheck
-$source = 'build/convert-test93/OpenSK58'
+$source = 'build/convert-test93/OpenSK'
 $work = 'build/skin95/fresh'
 New-Item -ItemType Directory $work
 $names = 'actors.osk','actors_npc.osk','player_skin.osk','bows.osk'

@@ -494,7 +494,7 @@ def main() -> int:
         return h & 0x7FFFFFFFFFFFFFFF
     indexed_keys = index_stats["keys"]
     ui_records_path = ROOT / "build/ctr93/core/ui_records.osk"
-    ui_records_stage = ("existing ui_records.osk -> sdmc:/3ds/OpenSK58/ui_records.osk")
+    ui_records_stage = ("existing ui_records.osk -> sdmc:/3ds/OpenSK/ui_records.osk")
     if ui_records_path.is_file():
         ui_records_stage += f" ({rel(ui_records_path)}, SHA-256 {sha256(ui_records_path)})"
     loading_tex_report = {
@@ -558,9 +558,9 @@ def main() -> int:
             "loading_textures": loading_tex_report,
         },
         "staging": {
-            "menu_meshes": f"copy {rel(menu_out)} -> sdmc:/3ds/OpenSK58/menu_meshes.osk",
-            "maps_bin": f"copy {rel(maps_bin_out)} -> sdmc:/3ds/OpenSK58/maps58.bin",
-            "maps_idx": f"copy {rel(maps_idx_out)} -> sdmc:/3ds/OpenSK58/maps58.idx",
+            "menu_meshes": f"copy {rel(menu_out)} -> sdmc:/3ds/OpenSK/menu_meshes.osk",
+            "maps_bin": f"copy {rel(maps_bin_out)} -> sdmc:/3ds/OpenSK/maps58.bin",
+            "maps_idx": f"copy {rel(maps_idx_out)} -> sdmc:/3ds/OpenSK/maps58.idx",
             "ui_records": ui_records_stage,
         },
     }

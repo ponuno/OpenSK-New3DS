@@ -252,7 +252,7 @@ static bool residents_init(void) {
     resident_release();
     resident_draws=0;
     if (resident_skip) return true;
-    FILE *fp=fopen("sdmc:/3ds/OpenSK58/actors31.bin","rb");
+    FILE *fp=fopen("sdmc:/3ds/OpenSK/actors31.bin","rb");
     if (!fp) return false;
     bool ok=false;
     u32 outer[3];

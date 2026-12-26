@@ -32,7 +32,7 @@ assert re.search(r"CTR91 shutdown heap[^\r\n]*failures 0",log),"allocation failu
 assert "CTR93 modal choice 1 journal restored" in log,"modal did not return selected answer"
 assert "CTR93 save roundtrip PASS" in log,"save/load roundtrip did not pass"
 assert "CTR93 settings persist PASS" in log,"settings roundtrip failed"
-saved=sd/"3ds/OpenSK58/test93-saves/slot1.oss"
+saved=sd/"3ds/OpenSK/test93-saves/slot1.oss"
 assert saved.stat().st_size>1024,"empty test save"
 if len(sys.argv)>1:
     assert saved.stat().st_mtime_ns>=start,"stale test save"
@@ -126,9 +126,9 @@ if "CTR93 wide on:" in log:
         name=frame if frame.startswith("upper") else frame+"92"
         assert (sd/f"{name}.bgr").stat().st_size==800*240*3,name
     assert re.search(r"CTR93 wide frames [1-9]\d* fallback 0 switches \d+ active 1 requested 1",log)
-assert "app: mounted sdmc:/3ds/OpenSK58/particles.osk" in log
-assert "app: mounted sdmc:/3ds/OpenSK58/magicfx.osk" in log
-assert "app: mounted sdmc:/3ds/OpenSK58/sky.osk" in log
+assert "app: mounted sdmc:/3ds/OpenSK/particles.osk" in log
+assert "app: mounted sdmc:/3ds/OpenSK/magicfx.osk" in log
+assert "app: mounted sdmc:/3ds/OpenSK/sky.osk" in log
 assert "body: 3rd ok (5 meshes), 1st ok (2 meshes)" in log
 arms = capture(sd/"arms92.bgr")
 arms.save("build/ctr-shared/arms92.png")
@@ -170,7 +170,7 @@ for stem in ("npc93a","npc93b","barrow93","fire93","beam93"):
 world=re.search(r"CTR93 world fire (\d+) beams (\d+)",log)
 assert world and all(int(v)>0 for v in world.groups()),"No fire or light beam submissions"
 print(world[0])
-if (sd/"3ds/OpenSK58/dialoguemenu.oswz").is_file():
+if (sd/"3ds/OpenSK/dialoguemenu.oswz").is_file():
     overlay=re.search(r"CTR93 dialoguemenu overlay vertices ([1-9]\d*)",log)
     assert overlay,"Dialogue SWF did not submit geometry"
     assert re.search(r"menu: dialoguemenu closed: .*?, 0 script errors",log),"Dialogue script error or missing close"

@@ -17,10 +17,10 @@ def replace(before, after):
 replace('static void play56(bool replay,bool exit_only) {', '''#include "intro95_ctr.h"
 static void play56(bool replay,bool exit_only,bool intro95) {''')
 replace('printf("Loading Riverwood...', 'printf("%s",intro95?"Loading MQ101...\\n":"Loading Riverwood...')
-replace('if (replay) fe93_cfg_path=', '''if (intro95) fe93_cfg_path="sdmc:/3ds/OpenSK58/settings_intro95.cfg";
+replace('if (replay) fe93_cfg_path=', '''if (intro95) fe93_cfg_path="sdmc:/3ds/OpenSK/settings_intro95.cfg";
     if (replay) fe93_cfg_path=''')
 replace('const bool oss_ok=!replay', 'const bool oss_ok=!intro95 && !replay')
-replace('saves93_init(fe93_continue_probe?', '''saves93_init(intro95?"sdmc:/3ds/OpenSK58/intro95-saves/":
+replace('saves93_init(fe93_continue_probe?', '''saves93_init(intro95?"sdmc:/3ds/OpenSK/intro95-saves/":
                  fe93_continue_probe?''')
 replace('    loadplates88();', '''    if (intro95 && !intro95_begin()) { report("MQ101 failed"); goto finish93; }
     loadplates88();''')

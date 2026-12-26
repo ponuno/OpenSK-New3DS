@@ -81,7 +81,7 @@ static u32 hash110(u32 hash,const u8 *p,unsigned n) {
 /* Keep the original index offsets for FX95 identity. Validate every range
  * before switching away from maps58.bin. No allocations during streaming. */
 static bool maps110_open(const u8 *index,unsigned size) {
-    if (gpu_probe107 || osk_file_open(&map_file,"sdmc:/3ds/OpenSK58/maps110.bin")!=OSK_OK) return false;
+    if (gpu_probe107 || osk_file_open(&map_file,"sdmc:/3ds/OpenSK/maps110.bin")!=OSK_OK) return false;
     u32 header[4],bytes=(map_count-1)*4;
     u32 *table=malloc(bytes);
     bool ok=table && osk_file_read_at(&map_file,0,header,16)==16 &&
@@ -246,7 +246,7 @@ static int land_slot(int x,int y,unsigned q) {
     return ((y+14)*5+x-3)*4+q;
 }
 static bool load_baked(void) {
-    FILE *fp=fopen("sdmc:/3ds/OpenSK58/land55.bin","rb");
+    FILE *fp=fopen("sdmc:/3ds/OpenSK/land55.bin","rb");
     if (!fp) { OSK_LOGI("CTR91 land55 open errno %d",errno); return false; }
     u32 count;
     bool ok=fread(&count,4,1,fp)==1 && count==120;
@@ -275,7 +275,7 @@ static int baked_texture96(int key) {
         if (baked_stamp[i]!=epoch && (victim<0 || baked_stamp[i]<baked_stamp[victim])) victim=i;
     }
     if (victim<0) return -1;
-    if (!baked_file) baked_file=fopen("sdmc:/3ds/OpenSK58/land55.bin","rb");
+    if (!baked_file) baked_file=fopen("sdmc:/3ds/OpenSK/land55.bin","rb");
     if (!baked_file) { read_errors++; return -1; }
     C3D_Tex *t=baked+victim;
     bool etc=(flags109&ETC109)!=0;
@@ -304,7 +304,7 @@ static int baked_texture96(int key) {
 static bool load_maps(void) {
     init_step="maps58.idx open";
     OskFile file;
-    if (osk_file_open(&file,"sdmc:/3ds/OpenSK58/maps58.idx")!=OSK_OK) return false;
+    if (osk_file_open(&file,"sdmc:/3ds/OpenSK/maps58.idx")!=OSK_OK) return false;
     // Packed <QIHHI records have a 20-byte stride, not the native ARM alignment.
     init_step="maps58.idx size";
     if (file.size<24 || file.size>4+MAX_MAPS*20) { osk_file_close(&file); return false; }
@@ -626,7 +626,7 @@ static bool land_init(void) {
     baked_ready=load_baked();
     OSK_LOGI("CTR91 LAND baked %d free %lu KiB",baked_ready,(unsigned long)linearSpaceFree()/1024);
     init_step="actors31.bin";
-    { FILE *ga=fopen("sdmc:/3ds/OpenSK58/actors_npc.osk","rb");
+    { FILE *ga=fopen("sdmc:/3ds/OpenSK/actors_npc.osk","rb");
       if (ga) { fclose(ga); resident_skip=true; }
       OSK_LOGI("CTR92 actors %s",resident_skip?"engine":"resident fallback"); }
     if (!residents_init()) return false;

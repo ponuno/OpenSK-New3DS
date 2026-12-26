@@ -143,5 +143,5 @@ OskResult osk_vmem_os_alloc(OskVmemType type,size_t size,void **base,s32 *uid) {
 void osk_vmem_os_free(void *base,s32 uid) {
     if (uid) linearFree(base); else free(base);
 }
-const char *osk_data_root(void) { return "sdmc:/3ds/OpenSK58/"; }
+const char *osk_data_root(void) { return "sdmc:/3ds/OpenSK/"; }
 void osk_platform_get_clocks(OskClocks *out) { memset(out,0,sizeof *out); }

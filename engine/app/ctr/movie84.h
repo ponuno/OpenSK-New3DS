@@ -344,9 +344,9 @@ static void setup84(void) {
     osk_ui_set_item_listener(&il);
     osk_ui_set_dialogue_font_scale(OSK_DIALOGUE_FONT_SCALE_MAX);
     const OskUiSwfHost host={image84,free84,poly84,osk_app_ui_sound,osk_app_item_sound};
-    osk_ui_swf_init("sdmc:/3ds/OpenSK58/",&host);
-    osk_ui_letters_load("sdmc:/3ds/OpenSK58/",image84);
-    osk_ui_map_load("sdmc:/3ds/OpenSK58/");
+    osk_ui_swf_init("sdmc:/3ds/OpenSK/",&host);
+    osk_ui_letters_load("sdmc:/3ds/OpenSK/",image84);
+    osk_ui_map_load("sdmc:/3ds/OpenSK/");
 }
 static u32 journal_quest84(void) {
     if (!ui_swf.p) return 0;

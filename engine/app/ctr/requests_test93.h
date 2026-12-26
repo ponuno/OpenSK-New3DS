@@ -360,7 +360,7 @@ static bool requests93_test_settings(void) {
         reload.music!=4 || reload.difficulty!=3) return false;
     u32 cap=0;
     u8 *img=osk_app_saves_image(&cap);
-    s64 n=img?osk_save_read_file("sdmc:/3ds/OpenSK58/test93-saves/settings.oss",img,cap):-1;
+    s64 n=img?osk_save_read_file("sdmc:/3ds/OpenSK/test93-saves/settings.oss",img,cap):-1;
     bool ok=n>0 && osk_ui_settings_from_image(img,(u32)n) &&
             fabsf(st->music_volume-.37f)<.001f && st->difficulty==3;
     *st=old;

@@ -26,7 +26,7 @@ def verify(archive, data, expected_maps=()):
                     f.seek(max(0,f.seek(0,2)-2048))
                     print(f.read().decode("utf8","replace"))
             raise SystemExit(result.returncode)
-        entries = (out/"OpenSK58.sha256").read_text().splitlines()
+        entries = (out/"OpenSK.sha256").read_text().splitlines()
         files = {line.split("  ",1)[1] for line in entries}
         required = set(("world_tamriel.osk world_tamriel_batched.osk worlds.osk interiors.osk "
                         "meshes.osk collision.osk navmesh.osk navroute.osk physics.osk doors.osk "
@@ -40,12 +40,12 @@ def verify(archive, data, expected_maps=()):
         assert required <= files, required-files
         for line in entries:
             expected,name = line.split("  ")
-            assert 0 < (out/"OpenSK58"/name).stat().st_size <= 0xffffffff,name
-            with (out/"OpenSK58"/name).open("rb") as f:
+            assert 0 < (out/"OpenSK"/name).stat().st_size <= 0xffffffff,name
+            with (out/"OpenSK"/name).open("rb") as f:
                 assert hashlib.file_digest(f,"sha256").hexdigest()==expected,name
         if expected_maps:
             for name, expected in zip(("maps58.bin","maps58.idx"), expected_maps):
-                with (out/"OpenSK58"/name).open("rb") as f:
+                with (out/"OpenSK"/name).open("rb") as f:
                     actual = hashlib.file_digest(f,"sha256").hexdigest()
                 assert actual==expected.lower(), f"{name}: {actual} != {expected}"
                 print(f"{name} sha256 {actual}")

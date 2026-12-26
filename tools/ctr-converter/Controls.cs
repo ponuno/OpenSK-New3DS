@@ -148,7 +148,7 @@ namespace OpenSkCtrConverter
             TextRenderer.DrawText(g, "OpenSK 3DS — конвертер данных Skyrim", _titleFont,
                 new Rectangle(22, 4, b.Width - 180, 27), Color.White,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(g, "New 3DS · собирает файлы OpenSK58 из вашей копии Skyrim (2011); папка игры не изменяется",
+            TextRenderer.DrawText(g, "New 3DS · собирает файлы OpenSK из вашей копии Skyrim (2011); папка игры не изменяется",
                 _subtitleFont, new Rectangle(23, 30, b.Width - 180, 19), Color.FromArgb(190, 213, 236),
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 

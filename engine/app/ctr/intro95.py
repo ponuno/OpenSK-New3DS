@@ -11,10 +11,10 @@ root = Path(__file__).resolve().parents[3]
 ctr = root / "engine/app/ctr"
 out = root / "build/intro95"
 host = root / "build/host"
-world = root / "build/world95/Resumed/OpenSK58"
+world = root / "build/world95/Resumed/OpenSK"
 out.mkdir(exist_ok=True)
 editor = "--editor" in sys.argv
-manifest = dict(line.split("  ",1)[::-1] for line in (world.parent/"OpenSK58.sha256").read_text().splitlines())
+manifest = dict(line.split("  ",1)[::-1] for line in (world.parent/"OpenSK.sha256").read_text().splitlines())
 for base in "records scripts quest_ai actor_records player_anims anims world_tamriel navmesh navroute".split():
     name = base+".osk"
     with (world/name).open("rb") as f:

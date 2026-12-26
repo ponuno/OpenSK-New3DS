@@ -14,7 +14,7 @@
  *
  * State lives in static process-lifetime storage, and every function is static,
  * so this header has no link-time footprint of its own.  Saves go to
- * sdmc:/3ds/OpenSK58/saves/ in the engine's OSKV format (slot1.oss ..
+ * sdmc:/3ds/OpenSK/saves/ in the engine's OSKV format (slot1.oss ..
  * slot64.oss, quicksave.oss, autosave1..3.oss), written by the engine's save
  * worker thread and applied on the game thread after the read completes.
  *
@@ -139,10 +139,10 @@
 #include "ui/ui_data.h"
 
 #ifndef SAVES93_DIR
-#define SAVES93_DIR "sdmc:/3ds/OpenSK58/saves/"
+#define SAVES93_DIR "sdmc:/3ds/OpenSK/saves/"
 #endif
 #ifndef SAVES93_ROOT
-#define SAVES93_ROOT "sdmc:/3ds/OpenSK58/"
+#define SAVES93_ROOT "sdmc:/3ds/OpenSK/"
 #endif
 #ifndef SAVES93_IMAGE_CAP
 #define SAVES93_IMAGE_CAP (4u << 20) /* same headroom as main_vita.c IMG_CAP */

@@ -586,14 +586,14 @@ static void play56(bool replay,bool exit_only,bool intro95) {
     setup84();
     ctr93_persist_cfg=true;
     /* Only automated runs need a sandbox. New Game and Continue share slots. */
-    if (helgen_probe95) fe93_cfg_path="sdmc:/3ds/OpenSK58/settings_intro95.cfg";
-    if (replay) fe93_cfg_path="sdmc:/3ds/OpenSK58/settings93_replay.cfg";
+    if (helgen_probe95) fe93_cfg_path="sdmc:/3ds/OpenSK/settings_intro95.cfg";
+    if (replay) fe93_cfg_path="sdmc:/3ds/OpenSK/settings93_replay.cfg";
     fe93_apply_runtime();
     struct stat cfg_st,oss_st;
     const bool cfg_ok=!replay && stat(FE93_CFG_PATH,&cfg_st)==0;
-    const bool oss_ok=!helgen_probe95 && !replay && stat("sdmc:/3ds/OpenSK58/saves/settings.oss",&oss_st)==0;
-    saves93_init(helgen_probe95?"sdmc:/3ds/OpenSK58/intro95-saves/":
-                 fe93_continue_probe?FE93_PROBE_DIR:replay?"sdmc:/3ds/OpenSK58/test93-saves/":NULL);
+    const bool oss_ok=!helgen_probe95 && !replay && stat("sdmc:/3ds/OpenSK/saves/settings.oss",&oss_st)==0;
+    saves93_init(helgen_probe95?"sdmc:/3ds/OpenSK/intro95-saves/":
+                 fe93_continue_probe?FE93_PROBE_DIR:replay?"sdmc:/3ds/OpenSK/test93-saves/":NULL);
     saves93_set_played(1);
     /* Older settings.oss has a zero default. The native switch owns migration. */
     osk_ui_settings()->subtitles_general=fe93.cfg.subtitles;

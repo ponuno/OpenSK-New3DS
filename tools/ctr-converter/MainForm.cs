@@ -371,12 +371,12 @@ namespace OpenSkCtrConverter
 
             _outputLabel = MakeFieldLabel("Папка вывода:");
             _outputBox = new TextBox();
-            StyleTextBox(_outputBox, @"Рабочая папка для .ctr93-work и OpenSK58");
+            StyleTextBox(_outputBox, @"Рабочая папка для .ctr93-work и OpenSK");
             _outputBox.TextChanged += delegate { OnInputsChanged(); };
             _btnBrowseOutput = MakeBrowseButton("Обзор…");
             _btnBrowseOutput.Click += delegate { BrowseOutput(); };
-            _tips.SetToolTip(_btnBrowseOutput, "Выбрать отдельную рабочую папку вне папки Skyrim. Внутри появятся .ctr93-work и OpenSK58");
-            _tips.SetToolTip(_outputBox, "Рабочая папка: внутри создаются .ctr93-work (промежуточные файлы) и OpenSK58 (экспорт).");
+            _tips.SetToolTip(_btnBrowseOutput, "Выбрать отдельную рабочую папку вне папки Skyrim. Внутри появятся .ctr93-work и OpenSK");
+            _tips.SetToolTip(_outputBox, "Рабочая папка: внутри создаются .ctr93-work (промежуточные файлы) и OpenSK (экспорт).");
 
             _projectLabel = MakeFieldLabel("Папка проекта:");
             _rootValueLabel = new Label();
@@ -447,7 +447,7 @@ namespace OpenSkCtrConverter
             _chkTitle = MakeStageCheck("title", "Титульный экран (title) — title93.bin",
                 "Титульный экран и меню: title93.bin из ваших файлов Skyrim.\nМожно запускать отдельно; package выгрузит только готовые этапы.");
             _chkPackage = MakeStageCheck("package", "Экспорт (package) — выгрузка выполненных этапов",
-                "Экспортирует в OpenSK58 все ранее завершённые этапы, а также этапы, выбранные в этом запуске.\nМожно выбрать один package — например, после title. Файлы мира (world_tamriel.osk) конвертер не создаёт.");
+                "Экспортирует в OpenSK все ранее завершённые этапы, а также этапы, выбранные в этом запуске.\nМожно выбрать один package — например, после title. Файлы мира (world_tamriel.osk) конвертер не создаёт.");
 
             _stagesGrid.Controls.Add(_chkCore, 0, 0);
             _stagesGrid.Controls.Add(_chkUi, 1, 0);
@@ -889,10 +889,9 @@ namespace OpenSkCtrConverter
                 return false;
             }
             string name = Path.GetFileName(outputDir);
-            if (IsDriveRoot(fullOut) || string.Equals(name, "OpenSK58", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(name, "OpenSK", StringComparison.OrdinalIgnoreCase))
+            if (IsDriveRoot(fullOut) || string.Equals(name, "OpenSK", StringComparison.OrdinalIgnoreCase))
             {
-                error = "Выберите отдельную рабочую папку: внутри неё создаются .ctr93-work и OpenSK58. Имя OpenSK58/OpenSK и корень диска не подходят.";
+                error = "Выберите отдельную рабочую папку: внутри неё создаются .ctr93-work и OpenSK. Имя OpenSK и корень диска не подходят.";
                 return false;
             }
             if (_projectRoot.Length == 0 || !File.Exists(Path.Combine(_projectRoot, Backend.MarkerRelative)))
@@ -944,7 +943,7 @@ namespace OpenSkCtrConverter
         private static bool IsExistingInstall(string outputDir)
         {
             if (string.IsNullOrEmpty(outputDir)) return false;
-            try { return File.Exists(Path.Combine(outputDir, "OpenSK58", "world_tamriel.osk")); }
+            try { return File.Exists(Path.Combine(outputDir, "OpenSK", "world_tamriel.osk")); }
             catch (Exception) { return false; }
         }
 
@@ -1004,8 +1003,8 @@ namespace OpenSkCtrConverter
             else if (!hasPackage)
             {
                 kind = BannerKind.WorkOnly;
-                title = "Только рабочая папка — экспорт в OpenSK58 отключён";
-                detail = "Результаты сохранятся в .ctr93-work. Чтобы выгрузить файлы в OpenSK58, отметьте «Экспорт (package)».";
+                title = "Только рабочая папка — экспорт в OpenSK отключён";
+                detail = "Результаты сохранятся в .ctr93-work. Чтобы выгрузить файлы в OpenSK, отметьте «Экспорт (package)».";
             }
             else
             {
@@ -1022,7 +1021,7 @@ namespace OpenSkCtrConverter
                 if (existing)
                 {
                     kind = BannerKind.Patch;
-                    title = "Патч-экспорт в существующую установку OpenSK58 — без мира";
+                    title = "Патч-экспорт в существующую установку OpenSK — без мира";
                     if (onlyPackage)
                     {
                         if (completed.Count > 0)
@@ -1038,13 +1037,13 @@ namespace OpenSkCtrConverter
                 else
                 {
                     kind = BannerKind.NoWorld;
-                    title = "Экспорт без мира — установленная OpenSK58 не найдена";
+                    title = "Экспорт без мира — установленная OpenSK не найдена";
                     if (exportTitles.Count == 0)
                         detail = "В .ctr93-work нет завершённых этапов: сначала выполните core, effects, maps, ui или title.";
                     else if (onlyPackage)
                         detail = "Ранее завершены: " + listText + " → экспорт без мира (world_tamriel.osk не создаётся).";
                     else
-                        detail = "В OpenSK58 попадут: " + listText + ". world_tamriel.osk не создаётся — это патч, не полная установка.";
+                        detail = "В OpenSK попадут: " + listText + ". world_tamriel.osk не создаётся — это патч, не полная установка.";
                 }
                 if (mismatch)
                     detail += " · Внимание: .ctr93-work создана для другой папки Data.";
@@ -1200,7 +1199,7 @@ namespace OpenSkCtrConverter
             if (_isBusy) return;
             using (FolderBrowserDialog dlg = new FolderBrowserDialog())
             {
-                dlg.Description = "Выберите отдельную рабочую папку вне папки Skyrim (внутри будут .ctr93-work и OpenSK58)";
+                dlg.Description = "Выберите отдельную рабочую папку вне папки Skyrim (внутри будут .ctr93-work и OpenSK)";
                 dlg.ShowNewFolderButton = true;
                 string current = NormalizeFullPathSilent(_outputBox.Text ?? "");
                 if (!string.IsNullOrEmpty(current))
@@ -1836,8 +1835,8 @@ namespace OpenSkCtrConverter
                     string doneText;
                     if (_hasPackage)
                     {
-                        if (_existingAtStart) doneText = "Готово — патч-экспорт в OpenSK58 (без мира)";
-                        else doneText = "Готово — экспорт без мира в OpenSK58";
+                        if (_existingAtStart) doneText = "Готово — патч-экспорт в OpenSK (без мира)";
+                        else doneText = "Готово — экспорт без мира в OpenSK";
                         if (_exportedFiles > 0) doneText += " · файлов: " + _exportedFiles;
                     }
                     else

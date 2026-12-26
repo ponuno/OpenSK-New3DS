@@ -25,7 +25,7 @@
 
 ### Прокачка и предзагрузка сцены
 
-Комплект: изолированный `build/az96/user/sdmc/3ds/OpenSK58` с `maps58.bin/.idx`
+Комплект: изолированный `build/az96/user/sdmc/3ds/OpenSK` с `maps58.bin/.idx`
 из `build/maps96` (8175 карт) и `fx95.bin` (549042 байта). Запуск:
 `build/packed96/check.ps1` (режим `K`, копия `test.ps1 -World95 Skills`).
 
@@ -156,7 +156,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build/seat96/check.ps1 -Cart
 # Проверка прокачки/первого кадра на полном мире:
 powershell -NoProfile -ExecutionPolicy Bypass -File build/packed96/check.ps1
 
-# Штатный изолированный тест World95 (сам переименовывает OpenSK58 и возвращает обратно):
+# Штатный изолированный тест World95 (сам переименовывает OpenSK и возвращает обратно):
 powershell -ExecutionPolicy Bypass -File engine/app/ctr/test.ps1 -World95 Cart
 powershell -ExecutionPolicy Bypass -File engine/app/ctr/test.ps1 -World95 Skills
 powershell -ExecutionPolicy Bypass -File engine/app/ctr/test.ps1 -World95 Helgen
@@ -170,7 +170,7 @@ powershell -ExecutionPolicy Bypass -File engine/app/ctr/test.ps1 -World95 Helgen
 требует заново подготовить изолированный SD `build/az96`; штатный путь —
 `engine/app/ctr/test.ps1 -World95 ...` с `World95-probe`. Не запускать Azahar
 одновременно с `test.ps1`: скрипт проверяет отсутствие процесса и делает
-резервное переименование `sdmc/3ds/OpenSK58` → `OpenSK58-before95`.
+резервное переименование `sdmc/3ds/OpenSK` → `OpenSK-before95`.
 
 ## 4. Память и сборка
 
@@ -206,9 +206,9 @@ powershell -ExecutionPolicy Bypass -File engine/app/ctr/test.ps1 -World95 Helgen
 - `world95.py` теперь перед индексацией `maps58` добавляет 102 недостающие
   текстуры `chargen_tex.osk` (289/289; 8175 карт, запас 17 до MAX_MAPS).
   Проверка: `build/portable93/python/python.exe -I -B build/maps96/check.py`.
-- Полный экспорт `build/world95/Resumed/OpenSK58` (85 файлов) не содержит
+- Полный экспорт `build/world95/Resumed/OpenSK` (85 файлов) не содержит
   новых `maps58` 8175 и `fx95.bin`; для нового комплекта требуется повторная
-  стадия maps/fx95 или обновление существующего экспорта. `D:\3ds\OpenSK58`
+  стадия maps/fx95 или обновление существующего экспорта. `D:\3ds\OpenSK`
   не перезаписывать.
 - На реальной SD/консоли новые CIA, World95, Horizon95, редактор, HUD,
   Skin95, FX95 и звук ещё не проверялись. Последняя подтверждённая аппаратная
@@ -230,7 +230,7 @@ powershell -ExecutionPolicy Bypass -File engine/app/ctr/test.ps1 -World95 Helgen
    `fx95.bin`; не забыть `rooms95.bin` и отсутствующие ключи/текстуры из
    предыдущих отчётов.
 5. Перенести проверенную CIA в `D:\cias\OpenSK93.cia`, данные — в
-   `D:\3ds\OpenSK58` (с резервной копией), обновить SHA, отчёт
+   `D:\3ds\OpenSK` (с резервной копией), обновить SHA, отчёт
    `docs/CTR_ROADMAP.md` и запросить аппаратную проверку New 3DS.
 6. Отдельные нерешённые функции: `osk-sunshade`/падающие тени, сон, быстрое
    путешествие, крики, алхимия, зачарование, обучение, спутники, преступления,
@@ -242,7 +242,7 @@ powershell -ExecutionPolicy Bypass -File engine/app/ctr/test.ps1 -World95 Helgen
   ранее были `underruns 102`; проверять `CTR91 audio end ... underruns`.
 - В текущей сборке `cart 360` не считать PASS только по достижению кадра:
   смотреть PNG, `photo` и `CTR96` счётчики.
-- `test.ps1` должен завершаться через `finally` и возвращать `OpenSK58`;
+- `test.ps1` должен завершаться через `finally` и возвращать `OpenSK`;
   не убивать PowerShell принудительно во время подмены каталогов.
 - Не применять повторно `build/options95/integration.diff` — он уже применён;
   при изменении файлов пересоздавать diff через `build/options95/integrate95.py`.

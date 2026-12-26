@@ -168,7 +168,7 @@ def convert(c, stages, args, vita):
 
 
 def publish(out, work, names):
-    target = out/"OpenSK58"
+    target = out/"OpenSK"
     target.mkdir(exist_ok=True)
     for name in names:
         path = work/name
@@ -182,7 +182,7 @@ def publish(out, work, names):
         (work/name).replace(target/name)
         print(checksum, name, flush=True)
     # Remove only previously managed optional outputs.
-    if (out/"OpenSK58.sha256").exists():
+    if (out/"OpenSK.sha256").exists():
         try:
             previous = verify95.entries(out)
         except ValueError:
@@ -190,7 +190,7 @@ def publish(out, work, names):
         for name in (*VOICE_FILES, "letters.osk"):
             if name in previous and name not in manifest:
                 (target/name).unlink(missing_ok=True)
-    verify95.write(out/"OpenSK58.sha256", "".join(f"{h}  {n}\n" for n,h in manifest.items()))
+    verify95.write(out/"OpenSK.sha256", "".join(f"{h}  {n}\n" for n,h in manifest.items()))
     verify95.verify(out, manifest)
 
 

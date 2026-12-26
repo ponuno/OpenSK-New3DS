@@ -220,7 +220,7 @@ def main():
     data, out = args.data.resolve(), args.output.resolve()
     if (data/"Data/Skyrim.esm").is_file():
         data /= "Data"
-    if out.is_relative_to(data) or out.name.lower() in ("opensk","opensk58") or not out.name:
+    if out.is_relative_to(data) or out.name.lower() in ("opensk",) or not out.name:
         raise ValueError("Choose a separate output folder.")
     update = next((data/x for x in ("Update.bsa","Skyrim - Update.bsa") if (data/x).is_file()), None)
     if not update:
@@ -231,9 +231,9 @@ def main():
             raise ValueError("Missing "+n)
     lang, available, source = options95.select(args, data, ROOT, select_language(data))
     out.mkdir(parents=True, exist_ok=True)
-    target = out/"OpenSK58"
+    target = out/"OpenSK"
     if target.resolve()!=target:
-        raise ValueError("The OpenSK58 folder is a link.")
+        raise ValueError("The OpenSK folder is a link.")
     with cache95.workspace(out) as tmp, \
             (out/"conversion.log").open("w",encoding="utf8") as log:
         c = Ctr(dict(data=data.as_posix(), out=Path(tmp).as_posix(), bin=(ROOT/"bin").as_posix(),

@@ -32,9 +32,9 @@ dist/
 *.bnr
 !engine/app/ctr/home96/banner.bnr
 *.bgr
-OpenSK58/
-OpenSK58.sha256
-OpenSK58.sha256.tmp
+OpenSK/
+OpenSK.sha256
+OpenSK.sha256.tmp
 conversion.log
 
 # Editor and local build caches

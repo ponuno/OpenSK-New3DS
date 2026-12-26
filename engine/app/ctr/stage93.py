@@ -14,7 +14,7 @@ if len(sys.argv) not in (2,3) or sys.argv[1] not in ("azahar","sd"):
     sys.exit("usage: stage93.py azahar|sd [converter-output]")
 hardware = sys.argv[1] == "sd"
 base = Path("D:/") if hardware else az
-target = base / "3ds/OpenSK58"
+target = base / "3ds/OpenSK"
 backup = build / ("backup-sd" if hardware else "backup-azahar")
 
 def digest(path):
@@ -44,15 +44,15 @@ if len(sys.argv)==3:
     sys.path.insert(0,str(root/"scripts"))
     from convert_all import UI_MOVIES
     export=Path(sys.argv[2])
-    entries=set((export/"OpenSK58.sha256").read_text().splitlines())
-    lod=export/"OpenSK58/oct94.bin"
+    entries=set((export/"OpenSK.sha256").read_text().splitlines())
+    lod=export/"OpenSK/oct94.bin"
     if lod.is_file():
         if f"{digest(lod)}  oct94.bin" not in entries:
             sys.exit("Unverified oct94.bin")
         files["oct94.bin"]=lod
     for movie in UI_MOVIES:
         name=movie+".oswz"
-        src=export/"OpenSK58"/name
+        src=export/"OpenSK"/name
         if f"{digest(src)}  {name}" not in entries:
             sys.exit(f"Unverified UI file: {name}")
         files[name]=src
@@ -68,7 +68,7 @@ hashes = {n:digest(p) for n,p in files.items()}
 for n,p in files.items():
     if not p.stat().st_size:
         raise ValueError(p)
-    if hardware and not n.endswith(".cia") and digest(az/"3ds/OpenSK58"/n) != hashes[n]:
+    if hardware and not n.endswith(".cia") and digest(az/"3ds/OpenSK"/n) != hashes[n]:
         sys.exit(f"Azahar copy differs: {n}")
 backup.mkdir(parents=True, exist_ok=True)
 dest = {n:(base/"cias" if n.endswith(".cia") else target)/n for n in files}

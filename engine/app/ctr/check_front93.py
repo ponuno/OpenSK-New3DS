@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 OUT = ROOT / "build/ctr-shared"
 SD = Path(os.environ["APPDATA"]) / "Azahar/sdmc"
 LOG = SD / "OpenSK93.txt"
-TEST_CFG = SD / "3ds/OpenSK58/settings93_test.cfg"
+TEST_CFG = SD / "3ds/OpenSK/settings93_test.cfg"
 PAGES = ("main", "settings", "controls", "quit")
 TOP_W, TOP_H = 400, 240
 BOT_W, BOT_H = 320, 240
@@ -80,7 +80,7 @@ def main():
     assert "CTR93 Skyrim title assets 1" in log
     assert "CTR93 F test FAIL" not in log
     for needle in (
-        "CTR93 F isolated config sdmc:/3ds/OpenSK58/settings93_test.cfg",
+        "CTR93 F isolated config sdmc:/3ds/OpenSK/settings93_test.cfg",
         "CTR93 F page main",
         "CTR93 F wide default 0 hint 1",
         "CTR93 F page settings wide 0 music 5",

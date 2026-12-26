@@ -17,7 +17,7 @@ python3 engine/app/ctr/hud95.py build/hud95/hud.osk build/hud95/hud95.bin
 
 `DATA` is Skyrim LE's `Data` directory. Use the actual path to `osk-hud`
 and the pack's language. The Python step requires Pillow. Install only
-`hud95.bin` (30,404 bytes) in the game's `3ds/OpenSK58` data directory.
+`hud95.bin` (30,404 bytes) in the game's `3ds/OpenSK` data directory.
 The startup log `CTR95 HUD ... art 1` confirms that the sprites loaded;
 `art 0` uses the built-in fallback. Do not distribute the extracted assets.
 

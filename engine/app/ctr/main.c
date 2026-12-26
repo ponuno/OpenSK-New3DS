@@ -121,7 +121,7 @@ static void report(const char *msg) {
     osk_log_flush();
 }
 static bool save_test(bool load) {
-    const char *path="sdmc:/3ds/OpenSK58/probe.sav";
+    const char *path="sdmc:/3ds/OpenSK/probe.sav";
     const u32 cap=2u<<20;
     void *buf=linearAlloc(cap);
     if (!buf) return false;
@@ -323,7 +323,7 @@ static void simulate(void) {
         land_shutdown();
         return;
     }
-    r=adaptive110?OSK_OK:osk_file_open(&map_file,"sdmc:/3ds/OpenSK58/maps58.bin");
+    r=adaptive110?OSK_OK:osk_file_open(&map_file,"sdmc:/3ds/OpenSK/maps58.bin");
     OSK_LOGI("CTR91 maps stream open %d",r);
     if (r!=OSK_OK) {
         report("FAIL maps58.bin"); osk_app_shutdown(); land_shutdown(); return;

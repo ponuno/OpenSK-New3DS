@@ -1,5 +1,5 @@
 param(
-    [string]$Cia = 'build\ctr-save113\OpenSK-Skyrim-New3DS.cia',
+    [string]$Cia = 'build\ctr-opensk\OpenSK-Skyrim-New3DS.cia',
     [string]$ConverterZip = 'build\OpenSK-3DS-Windows-x64.zip',
     [string]$OutDir = 'build\release-ctr-first',
     [string]$Status = 'release-candidate'

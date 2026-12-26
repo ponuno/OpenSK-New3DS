@@ -3,8 +3,8 @@ SD card layout / Структура SD-карты
 sdmc:/
   OpenSK-Skyrim-New3DS.cia     install once with FBI / установить один раз
   3ds/
-    OpenSK58/
-      OpenSK58.sha256           manifest from the converter
+    OpenSK/
+      OpenSK.sha256           manifest from the converter
       language93.txt            selected text language
       worlds.osk
       world_tamriel.osk
@@ -18,5 +18,5 @@ sdmc:/
 
 Do not copy a Skyrim data folder into this directory. Run OpenSK.exe on a
 Windows PC, let it convert your own legal copy of Skyrim (2011), and copy the
-resulting OpenSK58 folder here. Keep the manifest and the whole folder
+resulting OpenSK folder here. Keep the manifest and the whole folder
 together; do not mix files from different converter versions.

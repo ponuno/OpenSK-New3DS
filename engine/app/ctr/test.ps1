@@ -46,19 +46,19 @@ try {
     if ($World95) {
         $base="$env:APPDATA\Azahar\sdmc\3ds"
         $data="$base\World95-probe"
-        $original="$base\OpenSK58"
-        $backup="$base\OpenSK58-before95"
+        $original="$base\OpenSK"
+        $backup="$base\OpenSK-before95"
         if ((Get-Process azahar -ErrorAction SilentlyContinue) -or (Test-Path $backup)) {throw 'Azahar or backup already present'}
         foreach ($file in 'worlds.osk','chargen.osk','voices_quests.osk','maps58.idx','statsmenu.oswz') {
             if (!(Test-Path "$data\$file")) {throw "Missing World95 $file"}
         }
-        Rename-Item $original 'OpenSK58-before95'
+        Rename-Item $original 'OpenSK-before95'
         $saved95=$true
-        Rename-Item $data 'OpenSK58'
+        Rename-Item $data 'OpenSK'
         $mounted95=$true
     }
     if ($ContinueProbe) {
-        $root="$env:APPDATA\Azahar\sdmc\3ds\OpenSK58"
+        $root="$env:APPDATA\Azahar\sdmc\3ds\OpenSK"
         $bytes=[IO.File]::ReadAllBytes("$root\test93-saves\slot1.oss")
         if ($bytes.Length -lt 256) { throw 'Run -Play to create a replay save first' }
         $probe=New-Item -ItemType Directory -Path "$root\continue93-probe"
@@ -476,5 +476,5 @@ try {
     if ($copied110) {Remove-Item -LiteralPath $pack110}
     if ($copied109) {Remove-Item -LiteralPath $pack109}
     if ($mounted95) {Rename-Item $original 'World95-probe'}
-    if ($saved95) {Rename-Item $backup 'OpenSK58'}
+    if ($saved95) {Rename-Item $backup 'OpenSK'}
 }

@@ -4,7 +4,7 @@ from pathlib import Path
 from PIL import Image
 
 sd = Path(os.environ["APPDATA"]) / "Azahar/sdmc"
-log = (sd / "OpenSK58.txt").read_text(encoding="utf-8", errors="replace")
+log = (sd / "OpenSK.txt").read_text(encoding="utf-8", errors="replace")
 for stage in ("move", "talk", "enter", "exit", "end"):
     assert f"CTR58 play {stage}" in log, stage
 assert re.search(r"CTR58 play end .* empty 0 IO errors 0\b", log)

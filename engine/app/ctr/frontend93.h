@@ -35,8 +35,8 @@ extern bool wide93_requested;
 #define FE93_BOT_H 240
 #define FE93_TOP_BYTES ((size_t)FE93_TOP_W * FE93_TOP_H * 3)
 #define FE93_BOT_BYTES ((size_t)FE93_BOT_W * FE93_BOT_H * 2)
-#define FE93_CFG_PATH "sdmc:/3ds/OpenSK58/settings93.cfg"
-#define FE93_TEST_CFG_PATH "sdmc:/3ds/OpenSK58/settings93_test.cfg"
+#define FE93_CFG_PATH "sdmc:/3ds/OpenSK/settings93.cfg"
+#define FE93_TEST_CFG_PATH "sdmc:/3ds/OpenSK/settings93_test.cfg"
 #define FE93_MODE_PATH "sdmc:/OpenSK93.mode"
 
 enum {
@@ -108,7 +108,7 @@ static bool fe93_buffers_alloc(void) {
         return false;
     }
     /* Load once before the engine heaps are in use. No SD reads on D-pad input. */
-    FILE *f=fopen("sdmc:/3ds/OpenSK58/title93.bin","rb");
+    FILE *f=fopen("sdmc:/3ds/OpenSK/title93.bin","rb");
     if (f) {
         char magic[4];
         size_t bytes=FE93_MAIN_COUNT*FE93_PAIR+FE93_TOP_BYTES;
@@ -835,7 +835,7 @@ static void fe93_open_page(int page) {
     fe93.dirty_bottom = true;
 }
 
-#define FE93_PROBE_DIR "sdmc:/3ds/OpenSK58/continue93-probe/"
+#define FE93_PROBE_DIR "sdmc:/3ds/OpenSK/continue93-probe/"
 static bool fe93_continue_probe;
 static bool fe95_editor_probe;
 static bool fe93_has_save(void) {
@@ -1337,14 +1337,14 @@ done:
 }
 
 static bool fe93_boot(void) {
-    language93_load("sdmc:/3ds/OpenSK58/language93.txt");
+    language93_load("sdmc:/3ds/OpenSK/language93.txt");
     OSK_LOGI("CTR93 native language %s",languages93[language93]);
     int mode = fe93_mode_file();
     if (mode=='G') gpu_probe107=true;
     if (mode=='Q') gpu_probe107=probe109=shots109=true;
     if (gpu_probe107) {
         mode='H';
-        fe93_cfg_path="sdmc:/3ds/OpenSK58/settings_intro95.cfg";
+        fe93_cfg_path="sdmc:/3ds/OpenSK/settings_intro95.cfg";
     }
     if (mode == 'F') {
         fe93.interactive = false;

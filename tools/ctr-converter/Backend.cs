@@ -205,7 +205,7 @@ namespace OpenSkCtrConverter
                 case "maps": return "Карты";
                 case "ui": return "Видеоролики (UI)";
                 case "title": return "Титульный экран";
-                case "package": return "Экспорт в OpenSK58";
+                case "package": return "Экспорт в OpenSK";
                 default: return key;
             }
         }
