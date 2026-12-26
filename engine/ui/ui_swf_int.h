@@ -50,7 +50,7 @@ int ui_swf_image(const SwfImage *im);
 void ui_swf_image_free(int id);
 void ui_swf_quad(int img, const SwfQuad *q);
 /* a movie of the menu's own, beside the one that is playing: it runs and draws it itself */
-typedef struct SwfSide { u8 *pak; SwfPlayer *p; int img[12]; u32 nimg; } SwfSide;
+typedef struct SwfSide { u8 *pak; SwfPlayer *p; int img[12]; u32 nimg; int pak_linear; } SwfSide;
 int ui_swf_side_open(SwfSide *s, const char *name, SwfExt ext);
 void ui_swf_side_close(SwfSide *s);
 

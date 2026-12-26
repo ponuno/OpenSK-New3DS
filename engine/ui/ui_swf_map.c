@@ -363,6 +363,11 @@ static void map_tick(f32 dt) {
             char k[8];
             snprintf(k, sizeof k, "%u", (unsigned)i);
             C.pin[i].clip = swf_get(W.p, all, k);
+#ifdef OSK_CTR
+            // Scale around the marker's registration point, not the map origin.
+            swf_set(W.p, C.pin[i].clip, "_xscale", swf_num(160));
+            swf_set(W.p, C.pin[i].clip, "_yscale", swf_num(160));
+#endif
         }
     }
     show_pins();

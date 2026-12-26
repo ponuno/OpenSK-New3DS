@@ -23,6 +23,9 @@ static struct {
     u64 last_flush_us;
     int cur;
     int async;                 /* writer thread running */
+#ifdef OSK_CTR
+    atomic_int stop_writer;
+#endif
     atomic_int wpending;       /* 1 = bufs[cur ^ 1] holds wused bytes for the writer */
     u32 wused;
     OskLogStats stats;
@@ -82,6 +85,12 @@ static int writer_main(void *arg)
 {
     (void)arg;
     for (;;) {
+#ifdef OSK_CTR
+        if (atomic_load(&g_log.stop_writer)) {
+            atomic_store(&g_log.stop_writer, 0);
+            return 0;
+        }
+#endif
         if (atomic_load_explicit(&g_log.wpending, memory_order_acquire)) {
             /* bufs[cur ^ 1] belongs to the writer until wpending drops; fd changes only after a drain */
             int b = g_log.cur ^ 1;
@@ -191,6 +200,13 @@ void osk_log_shutdown(void)
 {
     osk_os_lock(&g_log.lock);
     open_locked(NULL);
+#ifdef OSK_CTR
+    if (g_log.async) {
+        atomic_store(&g_log.stop_writer, 1);
+        while (atomic_load(&g_log.stop_writer)) osk_os_sleep_us(1000);
+        g_log.async = 0;
+    }
+#endif
     osk_os_unlock(&g_log.lock);
 }
 

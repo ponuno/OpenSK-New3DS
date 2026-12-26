@@ -1,0 +1,38 @@
+--- ui_swf.c
++++ ui_swf.c
+@@ -100,6 +100,7 @@
+ static SwfUi s_other;
+ static int s_at, s_box_gone;
+ #define M (s_movie[s_at])
++#include "app/ctr/buttons93-ui.h"
+ static void turn_to(int i) {
+     if (i == s_at) return;
+     SwfUi t = ui_swf;
+@@ -247,6 +248,8 @@
+ void osk_ui_swf_shutdown(void) {
+     close_movie();
+     osk_ui_titles(0);
++    if (button_page93 > 0) L.host.image_free(button_page93);
++    button_page93 = 0;
+     if (s_swf_scratch && !atomic_load(&s_swf_scratch_busy)) {
+         linearFree(s_swf_scratch);
+         s_swf_scratch = NULL;
+@@ -355,6 +358,7 @@
+     if (!M.pak) return -1;
+     u64 t1 = osk_time_us();
+     if (!pictures(&M.pak, M.size, M.img, &M.nimg, &M.pak_linear)) return -1;
++    if (button_page93 <= 0) buttons_upload93();
+     const u32 kept = ((const u32 *)(const void *)M.pak)[20];
+     u64 t2 = osk_time_us();
+     W.menu = k_menus[M.cur].menu;
+@@ -455,6 +459,10 @@
+ void osk_ui_swf_picture(int image) { s_picture = image; }
+ static void emit(void *user, const SwfQuad *q) {
+     (void)user;
++    if (q->img == BUTTON_IMAGE93) {
++        L.host.poly(button_page93, q);
++        return;
++    }
+     if (q->img == SWF_PICTURE) {
+         if (s_picture > 0) L.host.poly(s_picture, q);
+         return;

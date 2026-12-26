@@ -1,0 +1,20 @@
+--- ui_box.c
++++ ui_box.c
+@@ -123,9 +123,16 @@
+ }
+ const SwfMenu swf_menu_help = {help_show, NULL, help_buttons, NULL, NULL, NULL};
+ 
++#include "app/ctr/skills95_box.inc"
+ /* 1 = a box has the pad this frame */
+ int ui_box_update(const OskInput *in, u32 pressed, const OskUiContext *c, f32 dt) {
+     OskUiScreen s = ui_box_wanted(c);
++    if (s == OSK_UI_LEVELUP) return skills95_level(c, pressed);
++    if (skills95_question() && (pressed & OSK_BTN_CIRCLE)) {
++        B.sel = 0;
++        answer(1);
++        return 1;
++    }
+     if (s == OSK_UI_TUTORIAL && !osk_ui_swf_has(s)) B.q[0].title[0] = 0, s = OSK_UI_BOX; /* no such movie: an ordinary box */
+     if (s != OSK_UI_BOX && s != OSK_UI_TUTORIAL) {
+         if (!ui_swf_box(s, in, pressed, c, dt)) return 0; /* missing movie (e.g. levelupmenu.oswf): never softlock */
+

@@ -1,0 +1,17 @@
+.fvec projection[4]
+.constf strata(0.000244140625,0.0,0.0,0.0)
+.out outpos position
+.out outclr color
+.out outuv texcoord0
+.out rock texcoord1
+.proc main
+    dph outpos.x, v0, projection[0]
+    dph outpos.y, v0, projection[1]
+    dph outpos.z, v0, projection[2]
+    dph outpos.w, v0, projection[3]
+    mov outclr, v1
+    mov outuv, v2
+    add r0.xy, v0.xy, v0.zz
+    mul rock.xy, strata.xx, r0.xy
+    end
+.end

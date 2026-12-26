@@ -16,7 +16,7 @@ void osk_ui_titles_prewarm(void) {
     T.prewarmed = ui_swf_side_open(&T.s, "titles", nothing);
 }
 void osk_ui_titles(int show) {
-    if (show == T.on) return;
+    if (show == T.on && (show || !T.prewarmed)) return;
     if (!show) {
         ui_swf_side_close(&T.s);
         T.on = 0;

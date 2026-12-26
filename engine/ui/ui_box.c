@@ -29,6 +29,17 @@ static struct {
 
 void osk_ui_box_enable(int on) { B.on = on; }
 int osk_ui_box_active(void) { return B.n > 0; }
+#ifdef OSK_CTR
+const char *ctr_box93(const char **title, const char **label, int *index, int *count) {
+    if (!B.n) return NULL;
+    const Box *b = B.q;
+    *title = b->title;
+    *count = (int)b->n;
+    *index = B.sel >= 0 && B.sel < *count ? B.sel : 0;
+    *label = b->label[*index];
+    return b->text;
+}
+#endif
 OskUiScreen ui_box_wanted(const OskUiContext *c) { return B.n ? (B.q[0].title[0] ? OSK_UI_TUTORIAL : OSK_UI_BOX) : ui_levelup_wanted(c) ? OSK_UI_LEVELUP : OSK_UI_NONE; }
 
 int osk_ui_box(const char *text, const char *const *buttons, u32 n, OskUiBoxFn fn, void *user) {
@@ -120,6 +131,18 @@ int ui_box_update(const OskInput *in, u32 pressed, const OskUiContext *c, f32 dt
         if (!ui_swf_box(s, in, pressed, c, dt)) return 0; /* missing movie (e.g. levelupmenu.oswf): never softlock */
         return s != OSK_UI_NONE;
     }
+#ifdef OSK_CTR
+    /* The lower display owns this modal. A failed movie allocation must never
+       select the first answer to a script question. */
+    if (B.sel < 0 || (u32)B.sel >= B.q->n) B.sel = 0;
+    if ((pressed & OSK_BTN_LEFT) && B.sel) B.sel--;
+    if ((pressed & OSK_BTN_RIGHT) && (u32)(B.sel + 1) < B.q->n) B.sel++;
+    if ((pressed & OSK_BTN_CROSS) || (B.q->title[0] && (pressed & OSK_BTN_CIRCLE))) {
+        int choice = B.sel;
+        B.sel = 0;
+        answer(choice);
+    }
+#else
     if (!ui_swf_box(s, in, pressed, c, dt)) { /* no movie: nothing to ask with */
         OSK_LOGW("menu: message box without its movie: %s", B.q[0].text);
         answer(0);
@@ -129,5 +152,6 @@ int ui_box_update(const OskInput *in, u32 pressed, const OskUiContext *c, f32 dt
         answer(B.press);
         ui_swf_box(ui_box_wanted(c), in, 0, c, dt);
     }
+#endif
     return 1;
 }

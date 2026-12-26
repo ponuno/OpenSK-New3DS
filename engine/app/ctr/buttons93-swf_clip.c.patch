@@ -1,0 +1,30 @@
+--- swf_clip.c
++++ swf_clip.c
+@@ -1,5 +1,6 @@
+ /* Display list and timelines, the player's public interface, drawing. */
+ #include "swf_int.h"
++#include "app/ctr/buttons93.h"
+ 
+ static float wf(u32 w) {
+     float f;
+@@ -562,6 +563,7 @@
+     const u32 *e = PAK(p, p->h[8]);
+     for (u32 i = 0; ch && i < p->h[7]; i++)
+         if (e[i * 2 + 1] == ch) {
++            if (!c->picture) c->picture = button_export93((const char *)PAK(p, e[i * 2]));
+             Prop *cl = swfi_own(p->classes, swfi_cstr(p, (const char *)PAK(p, e[i * 2])));
+             if (cl && is_func(cl->v)) {
+                 Val pr = swfi_get(p, cl->v, p->a.prototype, NULL);
+@@ -846,7 +848,11 @@
+                        p->h[1] >= 2 && c->place && c->place[22] ? c->place + 22 : NULL);
+         return;
+     }
+-    if (c->picture) { /* the one movie that has one gives it this size */
++    if (c->picture >= KEY93_A && button_page93 > 0) {
++        #include "app/ctr/buttons93-draw.inc"
++        return;
++    }
++    if (c->picture == 1) { /* local map */
+         static const u32 q[10] = {(u32)SWF_PICTURE, [9] = 0xFFFFFFFFu};
+         static const float r[4] = {0, 0, 800, 450}, uv[4] = {0, 0, 1, 1};
+         draw_quad(p, ds, m, q, r, uv, mul, add, clip);

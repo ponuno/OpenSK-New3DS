@@ -1,0 +1,262 @@
+--- a/app.ctr.c
++++ b/app.ctr.c
+@@ -6060,11 +6060,12 @@
+     const int tactic = osk_actors_combat_info(ref, &ci) ? ci.tactic : OSK_TACTIC_NONE;
+     return tactic == OSK_TACTIC_BASH ? OSK_ATTACK_BASH : tactic == OSK_TACTIC_POWER_ATTACK ? OSK_ATTACK_POWER : OSK_ATTACK_LIGHT;
+ }
++static f32 hooks93_actor_scale(u32 ref); /* app/ctr/hooks93.h */
+ static OskHit cb_npc_blow(const OskCombatant *c, f32 mass, int at_player) {
+     OskHit h = c->attack;
+     OskRecWeap w;
+     h.stagger = 0.f, h.power = 0;
+-    const f32 scale = osk_actors_ref_scale(c->ref_id);
++    const f32 scale = hooks93_actor_scale(c->ref_id);
+     h.weapon_damage *= scale;
+     s_blow = NULL;
+     if (CB.by_arrow) return h;
+@@ -7671,6 +7672,7 @@
+     if (s_god_mode) memcpy(CB.pc.av.cur, CB.pc.av.base, sizeof CB.pc.av.cur);
+     else if (CB.pc.av.cur[0] < 1.f) CB.pc.av.cur[0] = 1.f;
+ }
++#include "app/ctr/hud95_app.h"
+ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: the world's */
+     if (!CB.ok) return;
+     const f32 pdt = s_clock.player;
+@@ -8212,6 +8214,7 @@
+     }
+     if (CB.no_hud) hi.hidden = 1;
+     if (CB.hud_demo) hud_demo_apply(&hi, s_clock.real);
++    hud95_capture(&hi, &F->view);
+     u64 hud_t0 = osk_time_us();
+     osk_hud_build(&CB.hud, &hi, &CB.list);
+     if (CB.no_hud && osk_hud_art()) osk_hud_messages(&CB.hud, s_clock.real, &CB.list);
+@@ -8552,6 +8553,7 @@
+     if (osk_witems_is_gone(form)) return 1; /* I1: picked-up items stay gone (a picked plant stands) */
+     const OskQuestSys *qs = osk_quest_app_sys();
+     if (qs && osk_rec_plcm_ready() && osk_quest_ref_elsewhere(qs, form)) return 1; /* a script took it to another place */
++    if (qs && (osk_quest_actor_state(qs, form) & OSK_QAS_DESTROYED)) return 1; /* SetDestroyed: the destroyed object is gone */
+     return qs ? osk_quest_ref_enable_state(qs, form) : -1;
+ }
+ static int app_thing_gone(u32 ref) {
+@@ -8693,6 +8695,7 @@
+     if (beast_ref_state(ref, out)) return;
+     const OskQuestSys *qs = osk_quest_app_sys();
+     if (!qs) return;
++    if (osk_quest_actor_state(qs, ref) & OSK_QAS_DESTROYED) { out->enable = 1; return; } /* SetDestroyed hides the actor */
+     out->enable = (s8)osk_quest_ref_enable_state(qs, ref);
+     f32 rot[3];
+     if (osk_quest_ref_moved(qs, ref, out->pos, rot, &out->world, &out->cell)) {
+@@ -8975,7 +8980,7 @@
+         f32 dx = t->pos[0] - A.player.pos[0], dy = t->pos[1] - A.player.pos[1];
+         if (dx * dx + dy * dy < 1.f) continue;
+         out[n].bearing = atan2f(dx, dy);
+-        out[n++].kind = OSK_HUD_MARK_QUEST;
++        out[n++].kind = t->door ? OSK_HUD_MARK_DOOR : OSK_HUD_MARK_QUEST;
+     }
+     return n;
+ }
+@@ -9267,9 +9270,10 @@
+     OSK_LOGI("quest: player MoveTo (%.0f %.0f %.0f) world %08x cell %08x: %s", (double)pos[0], (double)pos[1],
+              (double)pos[2], (unsigned)world, (unsigned)cell, r == OSK_OK ? "travel" : "no such location");
+ }
++static u32 hooks93_game_controls(u32 disabled);
+ static void qg_player_controls(void *user, u32 disabled, int ai_driven, int camera) {
+     (void)user;
+-    QG.controls = disabled;
++    QG.controls = hooks93_game_controls(disabled);
+     QG.ai_driven = ai_driven;
+     if (camera == 1 && A.camera.mode == OSK_CAMERA_THIRD) A.camera.mode = OSK_CAMERA_FIRST;
+     else if (camera == 2 && A.camera.mode == OSK_CAMERA_FIRST) A.camera.mode = OSK_CAMERA_THIRD;
+@@ -9573,6 +9579,7 @@
+ static void seated_reset(void);
+ static void qg_presentation_reset(void) { /* a new game or a loaded one: nothing on screen is from the one before */
+     osk_hud_init(&CB.hud); /* the quest updates and messages still waiting their turn too: "Find some equipment", "Iron Sword removed" came after dying */
++    memset(&hud95_state, 0, sizeof hud95_state);
+     CB.enemy_ref = CB.bar_ref = 0, CB.enemy_t = 1e9f;
+     memset(&QG.help, 0, sizeof QG.help);
+     items_said_reset();
+@@ -10644,6 +10648,7 @@
+ static u8 s_save_hurry; /* a save waits for the quests still starting (osk_app_save_settled) */
+ static int s_quest_pristine; /* 1 after fresh quest_step(-1) until first play/start -> avoids 441 ms first-New-Game freeze */
+ static void items_quest_hook(OskQuestSys *qs);
++static void hooks93_restore_height(void);
+ void osk_app_new_game(int intro) {
+     world_sys_ensure();
+     osk_ui_help_set_seen(0);
+@@ -10672,6 +10677,8 @@
+     }
+     s_quest_pristine = 0;
+     OskQuestSys *qs = osk_quest_app_sys();
++    hooks93_restore_height();
++    QG.controls = hooks93_game_controls(qs ? osk_quest_player_controls(qs) : 0);
+     if (qs) {
+         const OskCgLook *lk = osk_app_player_look();
+         osk_quest_set_player_race(qs, lk ? lk->race : 0x00013746u, lk ? lk->female : 0);
+@@ -11427,6 +11434,7 @@
+ }
+ 
+ static void spl_reset(void);
++static void hooks93_reset(void); /* app/ctr/hooks93.h */
+ static void script_state_reset(void) { /* a new game or a loaded one: nothing waits for an answer any more */
+     prop_anims_reset();
+     wprops_reset();
+@@ -11434,6 +11442,7 @@
+     memset(s_motion, 0, sizeof s_motion);
+     memset(s_bumped, 0, sizeof s_bumped);
+     memset(s_moves, 0, sizeof s_moves);
++    hooks93_reset();
+     memset(&s_gift, 0, sizeof s_gift);
+     memset(&s_trespass, 0, sizeof s_trespass);
+     memset(&s_cell_fog, 0, sizeof s_cell_fog);
+@@ -11943,6 +11952,7 @@
+     default: return 0;
+     }
+ }
++#include "app/ctr/hooks93.h"
+ static int qcb_action(void *user, int what, u32 ref, u32 a, u32 b, const f32 *f, u32 nf, const char *s) {
+     (void)user;
+     const int pc = (ref == 0 || ref == 0x14u);
+@@ -12007,6 +12017,31 @@
+         if (app_in_jail()) s_crime.jail_phase = OSK_JAIL_NONE;
+         app_crime_calm_guards();
+         return 1;
++    case OSK_QDO_DESTROYED:
++        if (!ref) return 0;
++        hooks93_destroyed_changed();
++        return 1;
++    case OSK_QDO_PLAYER_CONTROLS:
++        if (ref == 0x14u) { hooks93_player_controls(a != 0); return 1; }
++        return 0;
++    case OSK_QDO_PLAY_IDLE_TARGET:
++        return hooks93_play_idle_target(ref, a, b);
++    case OSK_QDO_FORCE_MOVE:
++        return hooks93_force_apply(ref, a, f, nf);
++    case OSK_QDO_CLEAR_FORCED_MOVE:
++        return hooks93_force_clear(ref);
++    case OSK_QDO_SCALE:
++        return hooks93_scale_apply(ref, f, nf);
++    case OSK_QDO_ARREST:
++        return a ? 0 : hooks93_arrest_clear(ref);
++    case OSK_QDO_IMPACT:
++        return hooks93_impact(ref, a, b, f, nf, s);
++    case OSK_QDO_MOVE_TO_NODE:
++        return hooks93_move_to_node(ref, a, s);
++    case OSK_QDO_QUIT:
++        s_sys_req.what = OSK_APP_SYS_QUIT;
++        s_sys_req.slot = 0;
++        return 1;
+     default: break;
+     }
+     const int r = script_do_actor(what, ref, a, b, f, nf, s);
+@@ -12013,6 +12048,7 @@
+     if (r >= 0) return r;
+     return script_do_world(what, ref, a, b, f, nf, s);
+ }
++#include "app/ctr/hooks_test93.h"
+ static u32 app_item_target_ref(void); /* what the player could take or open */
+ static int ask_form(f32 *v, u32 form) { memcpy(v, &form, sizeof form); return 1; }
+ /* OSK_QASK_* the switch in qcb_query has no case for. */
+@@ -12114,6 +12150,10 @@
+         *v = (f32)(elvl > 0 ? elvl : 1u);
+         return 1;
+     }
++    case OSK_QASK_HAS_NODE: return hooks93_has_node(ref, s, v);
++    case OSK_QASK_SKY_MODE: return hooks93_sky_mode(v);
++    case OSK_QASK_CAN_FAST_TRAVEL: return hooks93_can_fast_travel(ref, v);
++    case OSK_QASK_FURNITURE: return hooks93_furniture_ref(ref, v);
+     default: return script_ask(what, ref, a, v);
+     }
+ }
+@@ -12286,6 +12326,8 @@
+         qc.world_form_id = A.cfg.world_form_id;
+         qc.detail_radius = A.cfg.detail_radius;
+         qc.timescale = A.cfg.timescale;
++        const int start_game = qc.start_game_quests; /* defer until the app callbacks below are installed */
++        qc.start_game_quests = 0;
+         if (osk_quest_init(&qc) != OSK_OK) { OSK_LOGW("app: quests disabled"); return; }
+         osk_world_set_ref_state_fn(app_ref_state, NULL);
+         osk_world_set_ref_parent_fn(app_ref_parent_state, NULL);
+@@ -12354,6 +12396,16 @@
+         dc.crime_gold = app_law_crime_gold;
+         if (osk_dialogue_init(osk_quest_app_sys(), &dc) != OSK_OK) OSK_LOGW("app: dialogue disabled");
+         else osk_quest_set_save_extra(osk_quest_app_sys(), osk_dialogue_save, osk_dialogue_load, NULL);
++        /* Start the start-game quests only now: their OnInit fragments emit actions (including SetDestroyed,
++         * OSK_QDO_DESTROYED) that must reach the app callbacks installed above instead of logging native.nohook. */
++        if (start_game) {
++            /* Match quest_app.c: boot fragments must run before async class streaming.
++             * No frame pumps IO here; otherwise the deferred queue drops MQ101 0/0. */
++            OskScriptVM *vm = osk_quest_app_vm();
++            osk_script_set_async_classes(vm, 0);
++            osk_quest_sys_start_game(osk_quest_app_sys(), qc.new_game_quest);
++            osk_script_set_async_classes(vm, osk_stream_initialized());
++        }
+         s_quest_pristine = 1;
+         return;
+     }
+@@ -12395,6 +12440,7 @@
+     mount_wait(dt);
+     qg_directives(dt); /* T-QUEST */
+     script_moves_frame(dt);
++    hooks93_frame(dt);
+     script_gift_frame();
+     OSK_ZONE_END();
+     OskDialogueInput di;
+@@ -12575,7 +12624,7 @@
+     OskItemInfo gold;
+     if (!strcmp(verb, "Added") && osk_items_get(OSK_FORM_GOLD, &gold) && !strcmp(what, gold.name)) osk_stat_add("Gold Found", n > 0 ? n : 1);
+     verb = ui_say(verb);
+-    if (osk_hud_art() && CB.ok) { /* T-HUD2: the original shows "<item> added" in the top-left message list */
++    if (CB.ok) { /* Native CTR HUD consumes MessagesBlock without loading the SWF atlas. */
+         char m[OSK_PROMPT_LEN];
+         if (n > 1) snprintf(m, sizeof m, "%s (%d) %s", what, (int)n, verb);
+         else snprintf(m, sizeof m, "%s %s", what, verb);
+@@ -12917,13 +12963,17 @@
+ }
+ 
+-/* T-CHARGEN: re-applies the worn set to the body (the player's look changed). */
+-void osk_app_refresh_body(void) {
++static f32 hooks93_base_height(void) {
+     f32 h = app_chargen_height();
+     const OskCgLook *lk = osk_app_player_look();
+     if (lk && lk->race && fabsf(h - 1.f) < 1e-4f) {
+         OskCgRaceStats rs;
+         if (osk_chargen_race_stats(lk->race, &rs)) h = rs.height[lk->female ? 1 : 0];
+     }
+-    osk_player_set_height_scale(&A.player, h);
++    return h;
++}
++
++/* T-CHARGEN: re-applies the worn set to the body (the player's look changed). */
++void osk_app_refresh_body(void) {
++    hooks93_restore_height();
+     if (CB.ok) cb_apply_skills();
+     if (!IT.ok) return;
+@@ -13367,6 +13417,11 @@
+         IT.target.dist = ap.dist;
+         memcpy(IT.target.pos, ap.pos, sizeof IT.target.pos);
+     }
++    /* A direct capsule hit blocks loot behind a talkable actor. Never use
++       the wider talk cone alone to suppress an item beside the actor. */
++    if (ref && IT.target.type != OSK_WTARGET_NONE && pk.dist < IT.target.dist &&
++        pk.dist <= occluder + 16.f && !osk_actors_is_dead(ref) && talk_pick(eye, fwd, NULL) == ref)
++        memset(&IT.target, 0, sizeof IT.target);
+     if (IT.target.type != OSK_WTARGET_NONE && beast_barred(IT.target.ref)) memset(&IT.target, 0, sizeof IT.target);
+ }
+ 
+@@ -14721,7 +14776,7 @@
+     } else if (active) {
+         osk_camera_vanity_reset(&A.camera, 0);
+         A.player.sneaking = 0;
+-        osk_player_set_height_scale(&A.player, app_chargen_height());
++        hooks93_restore_height();
+         A.camera.has_smooth = 0; /* snap cleanly to standing eye height on the first post-chargen frame */
+         A.camera.mode = ((QG.controls & OSK_QCTL_CAMSWITCH) || QG.ai_driven) ? OSK_CAMERA_FIRST : (OskCameraMode)saved_mode;
+         A.camera.yaw = yaw, A.camera.pitch = pitch;
+@@ -18749,6 +18799,7 @@
+     combat_load(&img); /* A1: actors despawn now; the travel below respawns them with the saved state */
+     items_load(&img);  /* I1: inventory, taken refs, opened containers (re-applies equipment) */
+     app_chargen_load(&img); /* T-CHARGEN: CHGN (absent = the default body); before magic so race powers/spells match */
++    hooks93_restore_height(); /* CHGN can be absent while the quest save still carries SetScale */
+     app_magic_load(&img); /* M1: MAGC (absent = starting loadout) */
+     {
+         u32 n = 0, v = 0;

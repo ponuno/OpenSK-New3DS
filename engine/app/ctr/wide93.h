@@ -1,0 +1,172 @@
+/* Test 93: 400x240 -> 800x240 horizontal upscale on the wide top screen.
+ *
+ * The scene is always rendered into the shared 256x512 RGBA8 VRAM texture
+ * (low_tex / low_target): at the normal 240x400 viewport for full resolution
+ * (the 400x240 logical image), or at the PICA-SR 192x320 viewport when
+ * scale_scene is active. A full-target textured quad then samples that
+ * region onto the 240x800 wide top target (800x240 landscape), so the GPU
+ * performs the horizontal 2x bilinear stretch and keeps PICA-SR working in
+ * its own subrect.
+ *
+ * wide93_requested is defined in land_gpu.h before play.h; settings/play can
+ * flip it live. wide93_sync() is called once per frame before C3D_FrameBegin
+ * and switches the top output target safely (waiting for the queued previous
+ * frame before changing gfxSetWide). When the wide target cannot be created
+ * or wide mode is unavailable, rendering falls back to the original 400x240
+ * screen.top path (including PICA-SR).
+ */
+#define WIDE93_TRANSFER_FLAGS (GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | \
+    GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8) | GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO))
+enum {
+    WIDE93_TEX_W = 256, WIDE93_TEX_H = 512,
+    /* Full 400x240 scene, top-aligned in the POT render texture. */
+    WIDE93_FULL_X = 0, WIDE93_FULL_Y = 112, WIDE93_FULL_W = 240, WIDE93_FULL_H = 400,
+    /* Existing PICA-SR 192x320 viewport (320x192 landscape). */
+    WIDE93_LOW_X = 0, WIDE93_LOW_Y = 192, WIDE93_LOW_W = 192, WIDE93_LOW_H = 320
+};
+typedef struct {
+    RwVertex v[4];
+    float uv_low[8];
+    float uv_full[8];
+} Wide93Blit;
+static C3D_RenderTarget *wide93_top;
+static Wide93Blit *wide93_blit;
+static bool wide93_failed, wide93_active;
+static unsigned wide93_frames, wide93_fallback_frames, wide93_switches;
+static aptHookCookie home93_cookie;
+static void home93_event(APT_HookType event, void *unused);
+extern void ctr_audio_power(APT_HookType event);
+
+static void wide93_init(void) {
+    aptHook(&home93_cookie,home93_event,NULL);
+    wide93_top = NULL;
+    wide93_blit = NULL;
+    wide93_failed = wide93_active = false;
+    wide93_frames = wide93_fallback_frames = wide93_switches = 0;
+    wide93_blit = linearAlloc(sizeof *wide93_blit);
+    if (!wide93_blit) {
+        wide93_failed = true;
+        OSK_LOGI("CTR93 wide unavailable (vertex buffer), fallback 400x240");
+        return;
+    }
+    for (int i = 0; i < 4; i++) {
+        wide93_blit->v[i] = (RwVertex){{i & 1 ? 1.f : -1.f, i & 2 ? 1.f : -1.f, -.5f}, {1, 1, 1, 1}};
+        wide93_blit->uv_full[i * 2] = (i & 1 ? WIDE93_FULL_X + WIDE93_FULL_W - .5f : WIDE93_FULL_X + .5f) / WIDE93_TEX_W;
+        wide93_blit->uv_full[i * 2 + 1] = (i & 2 ? WIDE93_FULL_Y + WIDE93_FULL_H - .5f : WIDE93_FULL_Y + .5f) / WIDE93_TEX_H;
+        wide93_blit->uv_low[i * 2] = (i & 1 ? WIDE93_LOW_X + WIDE93_LOW_W - .5f : WIDE93_LOW_X + .5f) / WIDE93_TEX_W;
+        wide93_blit->uv_low[i * 2 + 1] = (i & 2 ? WIDE93_LOW_Y + WIDE93_LOW_H - .5f : WIDE93_LOW_Y + .5f) / WIDE93_TEX_H;
+    }
+    GSPGPU_FlushDataCache(wide93_blit, sizeof *wide93_blit);
+}
+
+/* Restore the normal 400x240 top output. Must run outside a frame: when the
+ * linked target changes Citro3D drains the queued frame, and the previous
+ * frame's display callback still sees the old gfxSetWide mode. */
+static void wide93_disable(void) {
+    if (!wide93_active) return;
+    C3D_RenderTargetSetOutput(screen.top, GFX_TOP, GFX_LEFT, WIDE93_TRANSFER_FLAGS);
+    gfxSetWide(false);
+    wide93_active = false;
+    wide93_switches++;
+    OSK_LOGI("CTR93 wide off: 400x240 target");
+}
+
+/* APT captures a 400-column image after the suspend callbacks. Hand it
+ * a normal RGB8 framebuffer, including the actual LCD mode change at VBlank.
+ * The next game frame re-enables wide output using the user's setting. */
+static void home93_event(APT_HookType event, void *unused) {
+    (void)unused;
+    ctr_audio_power(event);
+    if (event!=APTHOOK_ONSUSPEND && event!=APTHOOK_ONRESTORE) return;
+    if (event==APTHOOK_ONSUSPEND && wide93_active) {
+        wide93_disable();
+        gspWaitForVBlank();
+        u8 *back=gfxGetFramebuffer(GFX_TOP,GFX_LEFT,NULL,NULL);
+        enum { column=240*3 };
+        GSPGPU_InvalidateDataCache(back,800*column);
+        for (int x=1;x<400;x++)
+            memcpy(back+x*column,back+2*x*column,column);
+        GSPGPU_FlushDataCache(back,400*column);
+        gfxScreenSwapBuffers(GFX_TOP,false);
+        gspWaitForVBlank();
+    }
+    OSK_LOGI("CTR93 HOME %s wide %d",event==APTHOOK_ONSUSPEND?"suspend":"restore",(int)gfxIsWide());
+    osk_log_flush();
+}
+
+static bool wide93_sync(void) {
+    if (!wide93_requested) {
+        wide93_disable();
+        return false;
+    }
+    if (wide93_failed || !low_target || !wide93_blit) {
+        wide93_disable();
+        wide93_fallback_frames++;
+        return false;
+    }
+    if (!wide93_top) {
+        wide93_top = C3D_RenderTargetCreate(240, 800, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+        if (!wide93_top) {
+            wide93_failed = true;
+            wide93_fallback_frames++;
+            OSK_LOGI("CTR93 wide unavailable (target alloc), fallback 400x240");
+            return false;
+        }
+    }
+    if (!wide93_active) {
+        C3D_RenderTargetSetOutput(wide93_top, GFX_TOP, GFX_LEFT, WIDE93_TRANSFER_FLAGS);
+        gfxSetWide(true);
+        if (!gfxIsWide()) {
+            C3D_RenderTargetSetOutput(screen.top, GFX_TOP, GFX_LEFT, WIDE93_TRANSFER_FLAGS);
+            gfxSetWide(false);
+            wide93_failed = true;
+            wide93_fallback_frames++;
+            OSK_LOGI("CTR93 wide unsupported, fallback 400x240");
+            return false;
+        }
+        wide93_active = true;
+        wide93_switches++;
+        OSK_LOGI("CTR93 wide on: 400x240 scene quad -> 800x240 top");
+    }
+    return true;
+}
+
+/* Draw the 240x400 (or 192x320 PICA-SR) scene texture onto the 240x800 wide
+ * target. The target keeps the 90-degree portrait framebuffer orientation;
+ * stretching across its 800 rows is the horizontal 800x240 output. */
+static void scene93_blit(C3D_RenderTarget *target,bool low) {
+    C3D_FrameDrawOn(target);
+    C3D_CullFace(GPU_CULL_NONE);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+    C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
+    C3D_Mtx ortho;
+    Mtx_Identity(&ortho);
+    C3D_BindProgram(&screen.shader);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, screen.matrix, &ortho);
+    C3D_TexBind(0, &low_tex);
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_BufInfo *buf = C3D_GetBufInfo();
+    BufInfo_Init(buf);
+    BufInfo_Add(buf, wide93_blit->v, sizeof(RwVertex), 2, 0x10);
+    BufInfo_Add(buf, low ? wide93_blit->uv_low : wide93_blit->uv_full, 8, 1, 2);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, 0, 0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    C3D_DrawArrays(GPU_TRIANGLE_STRIP, 0, 4);
+}
+
+static void wide93_shutdown(void) {
+    aptUnhook(&home93_cookie);
+    if (wide93_top) {
+        C3D_RenderTargetDelete(wide93_top);
+        wide93_top = NULL;
+        wide93_active = false;
+    }
+    if (gfxIsWide()) gfxSetWide(false);
+    if (wide93_blit) {
+        linearFree(wide93_blit);
+        wide93_blit = NULL;
+    }
+}

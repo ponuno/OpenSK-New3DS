@@ -15,6 +15,7 @@ extern "C" {
 /* img: where a save is put together, `cap` bytes. NULL: it is made here. When a save does not fit, a larger one takes its
  * place (up to 32 MB; the caller's own is left alone). extra: more chunks (the map). */
 void osk_app_saves_init(u8 *img, u32 cap, OskAppSaveExtraFn extra, void *user);
+void osk_app_saves_shutdown(void);
 
 typedef struct OskAppSavesFrame {
     const OskUiContext *ctx;

@@ -1,0 +1,18 @@
+--- ui_craft_magic.c
++++ ui_craft_magic.c
+@@ -286,13 +286,14 @@
+         craft_done((f32)m.value, form, 1);
+-        if (f > none && f + 8 < sizeof found) {
++        if (W.p && f > none && f + 8 < sizeof found) {
+             memcpy(found + f, "</font>", 8);
+             osk_ui_box(found, NULL, 0, NULL, NULL);
+         }
+     } else
+         osk_ui_notice("Potion creation failed");
++    if (!W.p) return;
+     find_effects();
+     alchemy_categories();
+     craft_refresh();
+ }
+ const CraftMode craft_mode_alchemy = {"Alchemy", "Combine ingredients to make potions", "Add", 1, alchemy_open, alchemy_categories, alchemy_rows, alchemy_show, alchemy_choose, alchemy_craft, alchemy_clear};
+ 

@@ -150,6 +150,9 @@ static void menu_tick(f32 dt) {
 const SwfMenu swf_menu_loading = {menu_open, menu_request, menu_buttons, menu_tick};
 
 void osk_ui_loading_next(u32 lscr) { D.next = lscr; }
+#ifdef OSK_CTR
+const char *osk_ui_loading_tip(void) { return D.text; }
+#endif
 
 int osk_ui_loading_tick(int state, OskInput *in, const OskUiContext *ctx, f32 dt) {
     if (osk_ui_screen() != OSK_UI_NONE) state = OSK_UI_LOAD_NONE;
@@ -181,6 +184,9 @@ int osk_ui_loading_tick(int state, OskInput *in, const OskUiContext *ctx, f32 dt
         place(D.scene.world);
     }
     osk_ui_model_scene(D.tab.ok && state != OSK_UI_LOAD_NONE ? &D.scene : NULL);
+#ifndef OSK_CTR
+    /* CTR draws the LSCR text and level on the separate touch screen. */
     if (state != OSK_UI_LOAD_NONE || was != OSK_UI_LOAD_NONE) osk_ui_swf_overlay(OSK_UI_LOADING, up, in, ctx, dt);
+#endif
     return state != OSK_UI_LOAD_NONE;
 }

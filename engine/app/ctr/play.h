@@ -1,0 +1,1047 @@
+#include <sys/stat.h>
+#include "audio/audio.h"
+#include "game/settings.h"
+#include "quest/quest.h"
+extern void osk_q_visual(OskQuestSys *,u32,u32,u32,f32);
+static const u32 camera93_forms[]={0x5592d,0xb94ed,0xb94fc};
+#include "audio/soundscape.h"
+static void audio_stats_log(const char *tag) {
+    OskAudioStats a;
+    OskSoundscapeStats s;
+    memset(&a,0,sizeof a); memset(&s,0,sizeof s);
+    osk_audio_get_stats(&a);
+    osk_soundscape_get_stats(&s);
+    OSK_LOGI("CTR91 audio %s voices %u streams %u underruns %u dropped %u rejected %u errors %u loads %u grains %u cache %u KiB memory %u/%u KiB | beds %u steps %u music %s/%s",
+             tag,(unsigned)a.active_voices,(unsigned)a.active_streams,(unsigned)a.underruns,
+             (unsigned)a.dropped_commands,(unsigned)a.rejected_plays,(unsigned)a.device_errors,
+             (unsigned)a.load_errors,(unsigned)a.grains,(unsigned)(a.cache_bytes/1024),
+             (unsigned)(a.memory_used/1024),(unsigned)(a.memory_bytes/1024),
+             (unsigned)s.beds_active,(unsigned)s.footsteps,s.music_type?s.music_type:"-",s.music_track?s.music_track:"-");
+}
+static void stick56(circlePosition p,float *x,float *y) {
+    float r=hypotf(p.dx,p.dy);
+    if (r<=22) return;
+    float scale=fminf(1,(r-22)/134.f)/r;
+    *x=p.dx*scale; *y=p.dy*scale;
+}
+
+static OskInput pad56(u32 held,u32 down,circlePosition move,circlePosition look) {
+    static const struct { u32 key,button; } map[]={
+        {KEY_A,OSK_BTN_CROSS},{KEY_B,OSK_BTN_CIRCLE},{KEY_X,OSK_BTN_TRIANGLE},
+        {KEY_Y,OSK_BTN_SQUARE},{KEY_L,OSK_BTN_L},{KEY_R,OSK_BTN_R},
+        {KEY_ZR,OSK_BTN_EXT_R2},{KEY_SELECT,OSK_BTN_SELECT},{KEY_START,OSK_BTN_START},
+        {KEY_DUP,OSK_BTN_UP},{KEY_DDOWN,OSK_BTN_DOWN},
+        {KEY_DLEFT,OSK_BTN_LEFT},{KEY_DRIGHT,OSK_BTN_RIGHT}
+    };
+    OskInput in={0};
+    for (unsigned i=0;i<sizeof map/sizeof *map;i++) {
+        if (held&map[i].key) in.buttons|=map[i].button;
+        if (down&map[i].key) in.pressed|=map[i].button;
+    }
+    stick56(move,&in.lx,&in.ly);
+    stick56(look,&in.rx,&in.ry);
+    return in;
+}
+
+#include "frame_trace.h"
+#include "panel83.h"
+#include "touch86.h"
+#define SAVES93_IMAGE_CAP (512u<<10)
+#define SAVES93_PERSIST_SETTINGS 1
+#define SAVES93_NEWGAME_CAPTURE 0
+#include "saves93.h"
+static void ctr93_sync_settings(void);
+#include "movie84.h"
+#include "dialogue93.h"
+#include "frontend93.h"
+static bool ctr93_persist_cfg;
+static int ctr93_vol10(f32 v) {
+    int n=(int)(v*10.f+0.5f);
+    return n<0?0:n>10?10:n;
+}
+static void ctr93_sync_settings(void) {
+    const OskUiSettings *st=osk_ui_settings();
+    if (!st) return;
+    fe93.cfg.invert=st->invert_y?1:0;
+    fe93.cfg.difficulty=st->difficulty;
+    fe93.cfg.master=ctr93_vol10(st->master_volume);
+    fe93.cfg.music=ctr93_vol10(st->music_volume);
+    fe93.cfg.effects=ctr93_vol10(st->effects_volume);
+    fe93.cfg.voice=ctr93_vol10(st->voice_volume);
+    int look=(int)(st->look*150.f+25.f+0.5f);
+    fe93.cfg.look_pct=look<25?25:look>175?175:look;
+    fe93_clamp(&fe93.cfg);
+    if (ctr93_persist_cfg) fe93_save_settings(&fe93.cfg);
+    saves93.settings_dirty=1;
+}
+#include "combat93.h"
+#include "requests_test93.h"
+#include "requests_extra_test93.h"
+#include "ui/ui_loading.h"
+static void loading_frame93(OskInput input,bool waiting) {
+    if (!waiting && !loading93) return;
+    OskUiContext ctx={.quests=osk_quest_app_sys(),.skills=osk_app_player_skills()};
+    if (!waiting) {
+        C3D_FrameSync();
+        osk_ui_loading_tick(OSK_UI_LOAD_NONE,&input,&ctx,1.f/30);
+        osk_ui_model_shutdown();
+        loading93=false;
+        return;
+    }
+    if (!stream84) stream84=linearAlloc(sizeof *stream84);
+    if (!stream84) return;
+    bool first=!loading93;
+    loading93=true;
+    static unsigned samples;
+    static bool captured;
+    static float orientation[3];
+    if (first) samples=0;
+    if (probe93_active && !captured && samples>=4) {
+        circlePosition turn={.dx=120};
+        stick56(turn,&input.rx,&input.ry);
+    }
+    begin84();
+    osk_ui_loading_tick(OSK_UI_LOAD_ON,&input,&ctx,1.f/30);
+    osk_ui_model_tick(&input,&scene->view,1.f/30);
+    triangles86=mapped86=0;
+    if (osk_ui_model_draws(&camera86,&objects86)) preview86();
+    end84();
+    static bool ready;
+    if (first || ready!=(triangles86!=0)) {
+        ready=triangles86!=0;
+        background88(JOURNAL83);
+        char level[64];
+        snprintf(level,sizeof level,L93(loading_level),ctx.skills?(unsigned)ctx.skills->level:1);
+        label83(0,8,320,gold83,level,true);
+        rule83(31);
+        wrap83(osk_ui_loading_tip(),45,9);
+        rule83(211);
+        if (ready) label83(0,218,320,gold83,L93(rotate),true);
+        show83(NULL);
+        OSK_LOGI("CTR93 LSCR triangles %u textured %u",triangles86,mapped86);
+    }
+    if (probe93_active && !captured && triangles86 && mapped86 && objects86->count &&
+        objects86->items[0].world) {
+        const float *r=objects86->items[0].world;
+        if (++samples==4) {
+            memcpy(orientation,r,sizeof orientation);
+            show83("sdmc:/loading93.raw");
+            if (!land_capture("sdmc:/load93a.bgr")) samples=0;
+        } else if (samples>=16) {
+            float delta=0;
+            for (int i=0;i<3;i++) delta+=fabsf(orientation[i]-r[i]);
+            if (delta>.001f && land_capture("sdmc:/load93b.bgr")) {
+                captured=true;
+                OSK_LOGI("CTR93 LSCR turn %.4f frames %u triangles %u mapped %u",
+                         delta,samples,triangles86,mapped86);
+            }
+        }
+    }
+}
+/* Keep LSCR interactive while the streamer catches up. Run the same view
+ * selection as land_draw without submitting or advancing the simulation. */
+static struct {
+    u64 start;
+    unsigned passes,stable,parts,uploads0;
+} warm96;
+static bool preload96(const OskAppFrame *f) {
+    if (!warm96.passes) {
+        warm96.start=svcGetSystemTick();
+        warm96.uploads0=uploads;
+    }
+    ++warm96.passes;
+    acquired=false;
+    ++epoch;
+    reads=0;
+    map_read_limit=24;
+    float ty=tanf(f->view.fov_y*.5f),tx=ty*C3D_AspectRatioTop;
+    clip_view(&f->view,tx,ty);
+    Preload96 stats={0};
+    unsigned land=0,missing=dyn_missing,land_missing=0;
+    dyn_prepare(f,tx,ty);
+    unsigned dyn_misses=dyn_missing-missing;
+    dyn_missing=missing;
+    prepare_models(f,tx,ty,&stats);
+    for (unsigned i=0;i<f->draws.count && land<LAND_QUADS;i++) {
+        const OskDrawItem *d=f->draws.items+i;
+        if (d->pass!=OSK_PASS_TERRAIN || !d->mesh || d->submesh>=4) continue;
+        const OskTerrainHeader *h=(const void *)(uintptr_t)d->mesh;
+        if (h->magic!=OSK_TERRAIN_MAGIC || h->vertex_format!=OSK_VF_TERRAIN ||
+            h->index_count!=LAND_NI || !land_visible96(h,d->submesh)) continue;
+        land++;
+        if (baked_ready && land_slot(h->grid_x,h->grid_y,d->submesh)>=0) continue;
+        land_missing+=!land_diffuse96(h->quad+d->submesh);
+    }
+    map_read_limit=10;
+    const OskResStats *r=osk_res_stats();
+    unsigned ms=(unsigned)((svcGetSystemTick()-warm96.start)*1000/SYSCLOCK_ARM11);
+    bool stable=stats.parts && stats.parts==warm96.parts && !reads && !r->in_flight;
+    warm96.stable=stable?warm96.stable+1:0;
+    warm96.parts=stats.parts;
+    bool ready=warm96.stable>=2 && (!r->pending || (r->budget_stalls && warm96.stable>=5));
+    if (!ready && ms<5000 && warm96.passes<120) return false;
+    OSK_LOGI("CTR96 preload %s %u ms passes %u land %u parts %u skins %u uploads %u pending %u flight %u free %u KiB",
+             ready?"settled":"limit",ms,warm96.passes,land,stats.parts,dyn_skin_count,uploads-warm96.uploads0,
+             (unsigned)r->pending,(unsigned)r->in_flight,(unsigned)linearSpaceFree()/1024);
+    OSK_LOGI("CTR96 preload missing static unindexed %u unloaded %u dynamic %u land %u",
+             stats.unindexed,stats.unloaded,dyn_misses,land_missing);
+    memset(&warm96,0,sizeof warm96);
+    return true;
+}
+static bool play_tick(OskInput input) {
+    u64 begin=svcGetSystemTick();
+    u64 wait=wait_ticks,model_start=profile.model,models=0;
+    unsigned loaded=uploads,wraps=wrap_waits;
+    osk_prof_frame_begin();
+    if (warm96.passes) scene=osk_app_frame(&(OskInput){0},0.f);
+    else {
+        dialogue93_before_app_frame(&input,1.f/30);
+        scene=osk_app_frame(&input,1.f/30);
+    }
+    u64 app=svcGetSystemTick();
+    osk_prof_frame_end();
+    if (!scene) return false;
+    bool drawn=scene->transition==OSK_APP_TRANSITION_NONE && !osk_app_ground_pending();
+    if (!drawn) memset(&warm96,0,sizeof warm96);
+    else if (loading93 || !screen.submitted || warm96.passes) drawn=preload96(scene);
+    loading_frame93(input,!drawn);
+    u64 draw=svcGetSystemTick(),render=draw;
+    if (drawn) {
+        if (!land_draw(scene)) return false;
+        static unsigned last_trim;
+        if (linearSpaceFree()<2u*1024*1024 && screen.submitted-last_trim>60) {
+            C3D_FrameSync();
+            unsigned dropped=osk_res_drop_cached();
+            last_trim=screen.submitted;
+            if (dropped) OSK_LOGI("CTR93 memory trim %u free %u KiB",dropped,(unsigned)linearSpaceFree()/1024);
+        }
+        render=svcGetSystemTick();
+        models=profile.model-model_start;
+        profile.app+=draw-begin;
+        profile.render+=render-draw;
+        static const char *zones[]={"game","world","actors","quest","combat","residency","stream"};
+        static float totals[7],peak;
+        for (unsigned i=0;i<7;i++) totals[i]+=osk_prof_zone_last_ms(zones[i]);
+        peak=fmaxf(peak,osk_prof_last_cpu_ms());
+        if (++profile.n==100) {
+            OSK_LOGI("CTR91 simulation game %.2f world %.2f actors %.2f quest %.2f combat %.2f residency %.2f stream %.2f peak %.2f ms",
+                     totals[0]/100,totals[1]/100,totals[2]/100,totals[3]/100,totals[4]/100,totals[5]/100,totals[6]/100,peak);
+            memset(totals,0,sizeof totals);
+            peak=0;
+            double ms=10./SYSCLOCK_ARM11;
+            OSK_LOGI("CTR93 dynamic ms prep %.2f skin %.2f fx %.2f flush %.2f | per frame player parts %.1f other parts %.1f skin verts %u fx verts %u sprites %.1f draws %.1f | scaled total %u",
+                     dyn_cost93.prepare*ms,dyn_cost93.skin*ms,dyn_cost93.effects*ms,dyn_cost93.flush*ms,
+                     dyn_cost93.player*.01,dyn_cost93.others*.01,dyn_cost93.skin_v/100,dyn_cost93.fx_v/100,
+                     dyn_cost93.sprites*.01,dyn_cost93.draws*.01,scaled_frames);
+            memset(&dyn_cost93,0,sizeof dyn_cost93);
+            OSK_LOGI("CTR91 profile interior %u app %.2f render %.2f models %.2f npc %.2f GPU %.2f ms",
+                     (unsigned)scene->interior,profile.app*ms,profile.render*ms,profile.model*ms,profile.npc*ms,profile.gpu/100);
+            memset(&profile,0,sizeof profile);
+        }
+    }
+    u64 pace=svcGetSystemTick();
+    pace_30();
+    trace_frame(begin,app,draw,render,pace,models,wait,loaded,wraps,drawn);
+    return true;
+}
+
+// Replay only: draw the unchanged scene once more on the arms frame so the
+// model/LAND caches see an exact repeat (same camera, skin and equipment).
+// The submission is real, so it gets its own trace row; scaled/GPU counts and
+// the per-tick trace schema stay one-to-one. The 100-frame profiling window
+// remains only over simulated ticks.
+static bool play_frozen93(void) {
+    u64 begin=svcGetSystemTick();
+    u64 wait=wait_ticks,model_start=profile.model;
+    unsigned loaded=uploads,wraps=wrap_waits;
+    bool drawn=scene->transition==OSK_APP_TRANSITION_NONE && !osk_app_ground_pending();
+    if (!drawn) return false;
+    typeof(profile) saved=profile;
+    if (!land_draw(scene)) return false;
+    u64 render=svcGetSystemTick();
+    u64 models=profile.model-model_start;
+    profile=saved;
+    u64 pace=render;
+    pace_30();
+    trace_frame(begin,begin,begin,render,pace,models,wait,loaded,wraps,drawn);
+    return true;
+}
+
+/* Compare model-space bones, not screen pixels or actor translation: walking
+   the camera up to a rigid NPC must not register as an animation. */
+static bool npc93_sample(void) {
+    static float previous[128][12];
+    static unsigned count, samples, changed, peak;
+    OskActorInfo info;
+    for (unsigned i=0;i<256;i++) {
+        if (!osk_actors_debug_info(i,&info) || info.ref_id!=LUCAN ||
+            !info.model || !info.meshes_ready || !info.bone_count) continue;
+        unsigned n=info.bone_count>128 ? 128 : info.bone_count;
+        unsigned moved=0;
+        if (count==n) for (unsigned b=0;b<n;b++) {
+            for (unsigned k=0;k<12;k++) {
+                if (fabsf(previous[b][k]-info.model[12*b+k])>.001f) {
+                    moved++;
+                    break;
+                }
+            }
+        }
+        count=n;
+        memcpy(previous,info.model,n*sizeof previous[0]);
+        if (moved>peak) peak=moved;
+        if (moved>=2) changed++;
+        if (++samples==1 && !land_capture("sdmc:/npc93a.bgr")) return false;
+        if (changed==10 && moved>=2) {
+            OSK_LOGI("CTR93 Lucan pose samples %u changed %u peak bones %u/%u meshes %u unmapped %u",
+                     samples,changed,peak,n,(unsigned)info.meshes_ready,(unsigned)info.skin_unmapped);
+            return land_capture("sdmc:/npc93b.bgr");
+        }
+        break;
+    }
+    return true;
+}
+
+static void answer_probe93(void *user,int choice) { *(int *)user=choice; }
+static void pause_probe_input93(unsigned tick,Fe93Input *in) {
+    if (!tick) *in=fe93_touch_f(231,173,true);
+    if (tick==2) *in=fe93_touch_f(245,191,true);
+    if (tick>=4) {
+        show83("sdmc:/pause-settings93.raw");
+        in->down=KEY_B;
+    }
+}
+static bool pause_probe93(void) {
+    Fe93Settings old=fe93.cfg,disk={0};
+    osk_app_pause(1);
+    fe93_script_hook=pause_probe_input93;
+    fe93_pause_settings();
+    fe93_script_hook=NULL;
+    bool ok=osk_app_is_paused() && fe93_load_settings(&disk) &&
+            disk.fps!=old.fps && fps93_enabled==disk.fps && disk.look_pct==100 &&
+            fabsf(osk_ui_settings()->look-.5f)<.001f;
+    OSK_LOGI("CTR93 pause settings %s look %d FPS %d -> %d",ok?"PASS":"FAIL",disk.look_pct,old.fps,disk.fps);
+    fe93.cfg=old;
+    fe93_apply_runtime();
+    ctr93_sync_settings();
+    osk_app_pause(0);
+    return ok;
+}
+static bool map_probe93(void) {
+    tab83=MAP83;
+    osk_app_pause(1);
+    if (!req93_wait_movie(120)) return false;
+    OskUiMapView before,after;
+    if (!map_count93 || !osk_ui_map_view(&before) || !land_capture("sdmc:/map93.bgr")) return false;
+    for (int i=0;i<14;i++) {
+        u32 held=KEY_TOUCH,down=i?0:KEY_TOUCH;
+        touch86((touchPosition){.px=220-i*9,.py=119},&held,&down);
+        circlePosition turn={.dx=76,.dy=50};
+        menu84(held,down,&turn);
+        pace_30();
+    }
+    if (!osk_ui_map_view(&after) || !land_capture("sdmc:/map93-turn.bgr")) return false;
+    float dist=hypotf(after.eye[0]-before.eye[0],after.eye[1]-before.eye[1]);
+    if (dist<20000 || fabsf(after.yaw-before.yaw)<.1f || fabsf(after.pitch-before.pitch)<.05f) return false;
+    OSK_LOGI("CTR93 map PASS pan %.0f yaw %.3f pitch %.3f",dist,after.yaw-before.yaw,after.pitch-before.pitch);
+    menu84(KEY_B,KEY_B,NULL);
+    return extra93_closed(45) && !map_mesh93;
+}
+static bool quick_probe93(void) {
+    static OskUiContext ctx;
+    saves93_ui_context(&ctx,scene);
+    saves93_frame(&ctx,scene,1.f/30,0);
+    osk_app_saves_quick();
+    const float hour=scene->hour;
+    for (int i=0;i<600 && aptMainLoop();i++) {
+        saves93_frame(&ctx,scene,1.f/30,0);
+        if (!saves93_io_busy() && osk_save_io_latest()==OSK_SAVE_SLOT_QUICK) break;
+        gspWaitForVBlank();
+    }
+    if (osk_save_io_latest()!=OSK_SAVE_SLOT_QUICK) return false;
+    osk_app_set_time(hour>12?4:20);
+    if (!play_tick((OskInput){0}) || fabsf(scene->hour-hour)<1) return false;
+    const float changed=scene->hour;
+    if (!saves93_start_load(OSK_SAVE_SLOT_QUICK)) return false;
+    int loaded=0;
+    for (int i=0;i<600 && !loaded && aptMainLoop();i++) {
+        loaded=saves93_handle_io();
+        gspWaitForVBlank();
+    }
+    if (loaded!=1 || !play_tick((OskInput){0}) || fabsf(scene->hour-hour)>.2f) return false;
+    OSK_LOGI("CTR93 quick load PASS %.3f -> %.3f -> %.3f",hour,changed,scene->hour);
+    return true;
+}
+static bool dialogue_probe93;
+static bool talk_probe93(void) {
+    osk_app_teleport((float[]){21965,-45656,-118},2.35619f);
+    if (!idle(10) || !prompt93 || !scene->door_target || !land_capture("sdmc:/door93.bgr")) return false;
+    OSK_LOGI("CTR93 crosshair door %08lx %s",(unsigned long)scene->door_target,prompt93->last);
+    if (!door(0x1341f,SHOP)) return false;
+    for (int i=0;i<900 && osk_quest_get_stage(osk_quest_app_sys(),CLAW_QUEST)<5;i++)
+        if (!play_tick((OskInput){0})) return false;
+    OskActorState a;
+    if (!osk_actors_get_loaded(LUCAN,&a)) return false;
+    osk_app_teleport((float[]){a.pos[0],a.pos[1]-90,a.pos[2]},0);
+    if (!idle(5)) return false;
+    if (!strncmp(ctr93_action_prompt(),"~!",2)) {
+        land_capture("sdmc:/crime93.bgr");
+        OSK_LOGI("CTR93 crosshair crime %s",prompt93->last);
+    }
+    for (int i=0;i<=12;i++) {
+        const char *name=osk_quest_ref_name(osk_quest_app_sys(),LUCAN);
+        const char *target=ctr93_action_prompt();
+        OSK_LOGI("CTR93 aim %d %s target %s",i,name?name:"-",target);
+        if (name && *name && *target=='~' && strstr(target,name) && !strcmp(target,prompt93->last)) {
+            if (!land_capture("sdmc:/actor93.bgr")) return false;
+            OSK_LOGI("CTR93 crosshair actor %s",target);
+            if (!play_tick(pad56(KEY_A,KEY_A,(circlePosition){0},(circlePosition){0}))) return false;
+            break;
+        }
+        if (i==12 || !osk_actors_get_loaded(LUCAN,&a)) return false;
+        float yaw=(i+1)*.52359878f;
+        osk_app_teleport((float[]){a.pos[0]-55*sinf(yaw),a.pos[1]-55*cosf(yaw),a.pos[2]},yaw);
+        if (!idle(2)) return false;
+        osk_app_test_aim((float[]){a.pos[0],a.pos[1],a.pos[2]+118});
+        if (!idle(8)) return false;
+    }
+    bool skipped=false;
+    for (unsigned i=0;i<240 && aptMainLoop();i++) {
+        if (!play_tick((OskInput){0})) return false;
+        const OskDialogueView *d=osk_dialogue_view();
+        if (!d || !d->active) return false;
+        if (i%24!=23 || !dlg93_overlay) continue;
+        home83(d);
+        if (d->speaking) {
+            show83("sdmc:/line93.raw");
+            if (!land_capture("sdmc:/line93.bgr")) return false;
+            talk_touch93((touchPosition){.px=210,.py=215});
+            skipped=true;
+        } else if (d->nchoices) {
+            show83("sdmc:/talk93.raw");
+            if (!land_capture("sdmc:/talk93.bgr")) return false;
+            u32 before=d->turn;
+            talk_touch93((touchPosition){.px=100,.py=TALK_Y93+14});
+            if (osk_dialogue_view()->turn==before) return false;
+            OSK_LOGI("CTR93 dialogue touch PASS skip %d turn %lu -> %lu",skipped,
+                     (unsigned long)before,(unsigned long)osk_dialogue_view()->turn);
+            return true;
+        }
+    }
+    return false;
+}
+#include "chargen93.h"
+#include "hooks_test93.h"
+#include "intro95_ctr.h"
+#include "skills95_probe.h"
+static bool helgen_probe95,cart_probe96;
+static void play56(bool replay,bool exit_only,bool intro95) {
+    unsigned cart95=0;
+    bool edited95=false;
+    probe93_active=replay && !exit_only;
+    unsigned stage=0,t=0,frames=0;
+    unsigned prev_uploads=0,prev_mapped=0;
+    u64 start=0;
+    u64 window=0;
+    unsigned first_frame=0;
+    float recent_fps=0;
+    float origin[3]={0};
+    bool talking=false,inside=false;
+    printf("%s",intro95?"Loading MQ101...\n":"Loading Riverwood...\n");
+    osk_log_set_async(1);
+    setup84();
+    ctr93_persist_cfg=true;
+    if (intro95) fe93_cfg_path="sdmc:/3ds/OpenSK58/settings_intro95.cfg";
+    if (replay) fe93_cfg_path="sdmc:/3ds/OpenSK58/settings93_replay.cfg";
+    fe93_apply_runtime();
+    struct stat cfg_st,oss_st;
+    const bool cfg_ok=!replay && stat(FE93_CFG_PATH,&cfg_st)==0;
+    const bool oss_ok=!intro95 && !replay && stat("sdmc:/3ds/OpenSK58/saves/settings.oss",&oss_st)==0;
+    saves93_init(intro95?"sdmc:/3ds/OpenSK58/intro95-saves/":
+                 fe93_continue_probe?FE93_PROBE_DIR:replay?"sdmc:/3ds/OpenSK58/test93-saves/":NULL);
+    saves93_set_played(1);
+    if (!replay && oss_ok && (!cfg_ok || oss_st.st_mtime >= cfg_st.st_mtime)) {
+        /* settings.oss is newer: mirror it into the frontend config. */
+        ctr93_sync_settings();
+    } else {
+        /* The frontend config was changed more recently: re-apply it and
+           persist it back into settings.oss on the next frame. */
+        fe93_apply_runtime();
+        if (!replay) saves93.settings_dirty=1;
+    }
+    if ((!replay || fe93_continue_probe) && fe93_action()==FE93_ACT_CONTINUE &&
+        !saves93_continue()) goto finish93;
+    osk_ui_box_enable(!replay);
+    osk_ui_help_enable(!replay);
+    if (intro95 && !intro95_begin()) { report("MQ101 failed"); goto finish93; }
+    loadplates88();
+    trace_begin();
+    while (aptMainLoop()) {
+        hidScanInput();
+        u32 down=hidKeysDown(),held=hidKeysHeld();
+        if (start && !replay) {
+            static OskUiContext context;
+            saves93_ui_context(&context,scene);
+            int restored=saves93_frame(&context,scene,1.f/30,0);
+            if (saves93_quit_requested()) break;
+            if (restored>0) {
+                if (tab83 && stream84) { begin84(); close84(); end84(); }
+                tab83=0; talking=false; window=0;
+                down=held=0;
+            }
+            if (saves93_pending_load()) { pace_30(); continue; }
+            if (!restored && !tab83 && !loading93 && !talking && osk_save_io_latest()>=0)
+                saves93_death_tick(0);
+        }
+        if (!replay && start && !loading93 && !tab83 && osk_app_race_menu_requested()) {
+            if (!chargen93_run(helgen_probe95?4:0)) { report("chargen failed"); break; }
+            if (helgen_probe95) edited95=true;
+            window=0;
+            continue;
+        }
+        if (intro95) {
+            if (start && !loading93 && !tab83 && osk_app_race_menu()->open) {
+                if (!intro95_pick(held,down)) break;
+                window=0;
+                continue;
+            }
+            if (!tab83 && (down&KEY_START)) break;
+            intro95_keys(&held,&down);
+        }
+        if (replay && (down&KEY_START)) break;
+        if (!replay && start && !loading93 && !tab83 && (down&KEY_START)) {
+            const u32 shoulder=held&(KEY_L|KEY_R);
+            bool quick_load=false;
+            if (!talking && !osk_ui_active() && !osk_ui_box_active() && !osk_ui_quantity_active() &&
+                (shoulder==KEY_L || shoulder==KEY_R)) {
+                if (!saves93.save_ok || saves93_io_busy()) {
+                    osk_app_message(saves93.save_ok?L93(busy):L93(sd));
+                    continue;
+                }
+                if (shoulder==KEY_L) {
+                    osk_app_saves_quick();
+                    continue;
+                }
+                const OskSaveSlotInfo *quick=osk_save_io_slot(OSK_SAVE_SLOT_QUICK);
+                if (!quick || !quick->valid) {
+                    osk_app_message(L93(no_quick));
+                    continue;
+                }
+                quick_load=true;
+            }
+            osk_app_pause(1);
+            int action=fe93_pause_controls(quick_load);
+            osk_app_pause(0);
+            if (action==1) break;
+            if (action>=2) {
+                int slot=(action-2)/2;
+                if (action&1) saves93_start_load(slot);
+                else saves93_save(slot,&saves93.frame_ctx);
+            }
+            home83(talking?osk_dialogue_view():NULL); show83(NULL);
+            window=0;
+            continue;
+        }
+        if (tab83 && (down&KEY_START)) down=(down&~KEY_START)|KEY_B;
+        if (!replay && talking && !loading93 && !tab83 && !osk_ui_box_active() &&
+            (down&KEY_TOUCH) && !(down&(KEY_A|KEY_B|KEY_DUP|KEY_DDOWN))) {
+            touchPosition touch;
+            hidTouchRead(&touch);
+            talk_touch93(touch);
+        }
+        if (!replay && start && !loading93 && (!talking || osk_ui_box_active())) {
+            touchPosition touch={0};
+            if (held&KEY_TOUCH) hidTouchRead(&touch);
+            int previous=tab83;
+            if (!tab83) requests_input93(&held,&down);
+            if (osk_ui_box_active()) {
+                if (down&KEY_TOUCH) {
+                    if (skills95_question()) down|=skills95_answer(touch);
+                    else if (touch.py>=184) down|=KEY_A;
+                    else down|=touch.py<105?KEY_DUP:KEY_DDOWN;
+                }
+                menu84(held,previous==tab83?down:0,NULL);
+                window=0;
+                pace_30();
+                continue;
+            }
+            if (osk_ui_quantity_active()) {
+                if (down&KEY_TOUCH) {
+                    if (touch.py>=190) down|=touch.px<160?KEY_B:KEY_A;
+                    else down|=touch.px<160?KEY_DLEFT:KEY_DRIGHT;
+                }
+                menu84(held,down,NULL);
+                window=0;
+                pace_30();
+                continue;
+            }
+            if (tab83==REQUEST93) {
+                request_pad93(touch,&held,&down);
+                menu84(held,previous==tab83?down:0,NULL);
+                window=0;
+                pace_30();
+                continue;
+            }
+            bool controls=tab83>=1 && tab83<=MAP83 && osk_ui_active();
+            if (controls && tab83==SKILLS83) skills95_pad(touch,&held,&down);
+            else if (controls) touch86(touch,&held,&down);
+            if (down&KEY_ZL) tab83=tab83?0:JOURNAL83;
+            if (tab83 && !osk_ui_active()) {
+                if (down&KEY_B) tab83=0;
+                else if (down&(KEY_DLEFT|KEY_DRIGHT)) tab83=1+(tab83+(down&KEY_DLEFT?3:5))%5;
+            }
+            if (previous==JOURNAL83 && (down&KEY_TOUCH)) {
+                if (touch.py>=215) tab83=0;
+            } else if (!controls && (down&KEY_TOUCH)) tab83=touch.py>=215?JOURNAL83:touch.py>185?0:
+                touch.px<97?MAGIC83:touch.px>223?ITEMS83:touch.py<62?SKILLS83:MAP83;
+            if (tab83) {
+                menu84(held,previous==tab83?down:0,NULL);
+                window=0;
+                pace_30();
+                continue;
+            }
+            if (previous) {
+                if (stream84) { begin84(); close84(); end84(); }
+                home83(NULL); show83(NULL);
+                continue;
+            }
+        }
+        circlePosition move={0},look={0};
+        hidCircleRead(&move);
+        hidCstickRead(&look);
+        if (replay) {
+            down=held=0;
+            move=look=(circlePosition){0};
+            if (stage==1 && t<55) move.dy=156;
+            if (stage==1 && t==40) down=held=KEY_Y; /* draw the iron sword: first-person arms */
+            /* Finish the draw, then sheathe before the stationary dialogue/cache test. */
+            if (stage==2 && t==1) down=held=KEY_Y;
+            if ((stage==2 || stage==5) && t==20) down=held=KEY_A;
+            if (stage==3 && !talking) {
+                if (t%45==0) {
+                    OskActorState a;
+                    if (!osk_actors_get_loaded(LUCAN,&a)) break;
+                    float yaw=(t/45)*1.57079633f;
+                    osk_app_teleport((float[]){a.pos[0]-75*sinf(yaw),a.pos[1]-75*cosf(yaw),a.pos[2]},yaw);
+                }
+                if (t%45==12) down=held=KEY_A;
+            }
+            if (stage==4 && t%15==0) down=held=KEY_B;
+        }
+        OskInput input=pad56(held,down,move,look);
+        if (loading93) input=(OskInput){.rx=input.rx,.ry=input.ry};
+        else {
+            /* C-stick camera: 150% is the default in the menu. The vertical
+               axis starts lower than the horizontal one, so lift it more. */
+            const f32 boost_x=1.4f, boost_y=2.0f;
+            input.rx=fmaxf(-1.f,fminf(1.f,input.rx*boost_x));
+            input.ry=fmaxf(-1.f,fminf(1.f,input.ry*boost_y));
+        }
+        /* SELECT is wait in play, charge in inventory. Never send it to free camera. */
+        input.buttons&=~OSK_BTN_SELECT;
+        input.pressed&=~OSK_BTN_SELECT;
+        if (!talking && !loading93) {
+            if (held&KEY_DRIGHT) input.buttons|=OSK_BTN_EXT_R2;
+            if (down&KEY_DRIGHT) input.pressed|=OSK_BTN_EXT_R2;
+        }
+        if (replay && stage==14) combat93_input(t,&input);
+        if (helgen_probe95) {
+            input=(OskInput){0};
+            if (cart95>=600 && cart95<660) input.ry=cart95<630?.55f:-.55f;
+            if (cart95>=720 && cart95<750) input.rx=cart95<735?.65f:-.65f;
+        }
+        trace_seat96=cart_probe96 && (cart95==59 || cart95==359);
+        if (!play_tick(input)) { report("play frame failed"); break; }
+        if (intro95) intro95_trace(scene);
+        if (!replay && !tab83 && !loading93 &&
+            (osk_ui_box_active() || (osk_ui_active() && osk_ui_screen()!=OSK_UI_NONE))) {
+            screens84[REQUEST93]=osk_ui_box_active()?OSK_UI_NONE:osk_ui_screen();
+            tab83=REQUEST93;
+            osk_app_pause(1);
+            window=0;
+            pace_30();
+            continue;
+        }
+        if (loading93 || warm96.passes || scene->transition!=OSK_APP_TRANSITION_NONE || osk_app_ground_pending()) {
+            window=0;
+            continue;
+        }
+        if (!start) {
+            start=osGetTime();
+            memcpy(origin,scene->player_pos,sizeof origin);
+            report("play ready");
+            if (!intro95 && !replay && fe93_was_interactive() && fe93_action()==FE93_ACT_PLAY &&
+                osk_app_chargen_available() && !osk_app_race_menu_requested())
+                osk_app_request_race_menu(1);
+        }
+        osk_ui_map_update(scene->player_pos,scene->location_form,scene->interior);
+        frames++;
+        if (helgen_probe95) {
+            float pos[3];
+            const OskQuestSys *qs=osk_quest_app_sys();
+            int mq=osk_quest_get_stage(qs,INTRO95_MQ);
+            if (osk_quest_player_vehicle(qs,pos) && !(osk_quest_player_controls(qs)&OSK_QCTL_LOOKING)) {
+                cart95++;
+                if (cart_probe96 && (cart95==60 || cart95==180 || cart95==360)) {
+                    char path[48];
+                    snprintf(path,sizeof path,"sdmc:/cart96-%u.bgr",cart95);
+                    if (!land_capture(path)) break;
+                    OSK_LOGI("CTR96 cart groups %u omitted %u minimum %u/%u",skin_groups96,skin_omitted96,
+                             skin_min_v96,skin_min_i96);
+                    OSK_LOGI("CTR96 cart %u skins %u verts %u idx %u cumulative texture skips %u capacity %u culled %u free %u KiB",
+                             cart95,dyn_skin_count,dyn_skin_nv,dyn_skin_ni,skin_texture96,skin_capacity96,
+                             skin_culled96,(unsigned)linearSpaceFree()/1024);
+                    if (cart95==360) break;
+                }
+                if (cart95==60 && !land_capture("sdmc:/cart95.bgr")) break;
+                if (cart95==735 && !land_capture("sdmc:/ride95.bgr")) break;
+            }
+            if (frames%300==0 || frames==12) {
+                OSK_LOGI("CTR95 Helgen frames %u cart %u stage %d",frames,cart95,mq);
+                osk_log_flush();
+            }
+            if ((edited95 && mq>=160) || frames>=18000 || (!cart95 && frames>=1800)) {
+                OSK_LOGI("CTR95 Helgen %s stage %d cart %u editor %d",
+                    edited95 && mq>=160 && cart95>=735?"PASS":"FAIL",mq,cart95,edited95);
+                break;
+            }
+        }
+        if (level_probe95 && frames==12) {
+            if (!land_capture("sdmc:/skills95-world.bgr")) break;
+            osk_ui_box_enable(1);
+            if (skills95_probe()) OSK_LOGI("CTR93 exit probe ready");
+            break;
+        }
+        if (exit_only && !level_probe95 && !dialogue_probe93 && !fe93_continue_probe && frames==5) {
+            home93_event(APTHOOK_ONSUSPEND,NULL);
+            svcSleepThread(2300000000LL);
+            home93_event(APTHOOK_ONRESTORE,NULL);
+        }
+        if (exit_only && frames==12) {
+            /* A continued slot can be in combat. Use the clean Riverwood
+               start for the tests that require idle actors and rest. */
+            if (dialogue_probe93) {
+                if (!requests93_test_wait()) break;
+                if (!ctr93_hooks_test(play_tick)) break;
+                if (!talk_probe93()) break;
+            }
+            if (fe93_continue_probe && hz_file) {
+                OSK_LOGI("CTR94 LOD page %d tile %u trees %u buildings %u",
+                         hz_page,(unsigned)hz_tile,tree_cards,building_cards);
+                if (!land_capture("sdmc:/continue93.bgr")) break;
+            }
+            if (fe95_editor_probe) {
+                if (!cg95_probe()) break;
+            } else if (fe93_continue_probe) {
+                if (!pause_probe93()) break;
+                capture_fav93=true;
+                if (!requests93_test_favorites()) break;
+                if (!map_probe93()) break;
+                if (!quick_probe93()) break;
+                if (osk_app_chargen_available() && !cg95_probe()) break;
+            }
+            OSK_LOGI("CTR93 exit probe ready");
+            break;
+        }
+        u64 now=svcGetSystemTick();
+        bool reset=!window || inside!=!!scene->interior;
+        if (reset) {
+            window=now;
+            first_frame=frames;
+            recent_fps=0;
+            fps93_value=0;
+        } else if (now-window>=SYSCLOCK_ARM11) {
+            recent_fps=(float)(frames-first_frame)*SYSCLOCK_ARM11/(now-window);
+            fps93_value=(unsigned)fminf(99.f,fmaxf(1.f,recent_fps+.5f));
+            window=now;
+            first_frame=frames;
+        }
+        const OskDialogueView *d=osk_dialogue_view();
+        bool active=d && d->active;
+        if (active && !talking) OSK_LOGI("CTR91 play talk %08lx",(unsigned long)d->speaker);
+        if (inside!=!!scene->interior) {
+            inside=!!scene->interior;
+            OSK_LOGI("CTR91 play %s %08lx",inside?"enter":"exit",(unsigned long)scene->location_form);
+        }
+        if (reset || frames%5==1 || down || active!=talking ||
+            (active && (d->turn!=talk_panel93.turn || talk_cursor93(d)!=talk_panel93.selected))) {
+            u64 hud_start=svcGetSystemTick();
+            home83(d); show83(NULL);
+            hud_ticks=svcGetSystemTick()-hud_start;
+        }
+        talking=active;
+        if (frames%150==0) {
+            u64 flush_start=svcGetSystemTick();
+            OSK_LOGI("CTR91 play frames %u elapsed %lu ms free %lu KiB recent %.2f FPS interior %d",frames,
+                     (unsigned long)(osGetTime()-start),(unsigned long)linearSpaceFree()/1024,recent_fps,inside);
+            audio_stats_log("play");
+            osk_log_tick();
+            flush_ticks=svcGetSystemTick()-flush_start;
+        }
+        if (!replay) continue;
+        /* Let the room's surface textures stream before taking evidence. */
+        if (stage!=2 && stage!=12) worldprobe93_capture();
+        else if (stage==12 && t>=45) worldprobe93_capture();
+        if (stage==3 && !npc93_sample()) break;
+        /* Stage 3 includes finding Lucan and 75 frames of his dialogue movie. */
+        if (++t>(stage==2?1000:stage==3?375:300)) { OSK_LOGI("CTR91 play timeout stage %u",stage); break; }
+        if (!stage && t>=30) { stage=1;t=0; }
+        else if (stage==1 && t==78) {
+            unsigned before=reused;
+            if (!play_frozen93()) break;
+            OSK_LOGI("CTR93 frozen redraw reused %u -> %u",before,reused);
+            if (!land_capture("sdmc:/arms92.bgr")) break;
+            OSK_LOGI("CTR92 arms capture");
+        }
+        else if (stage==1 && t==80) {
+            float dist=hypotf(scene->player_pos[0]-origin[0],scene->player_pos[1]-origin[1]);
+            if (!(dist>100)) break;
+            OSK_LOGI("CTR91 play move %.1f",dist);
+            land_capture("sdmc:/walk92.bgr");
+            audio_stats_log("walk");
+            home83(NULL); show83("sdmc:/home92.raw");
+            OSK_LOGI("CTR91 radar world %08lx units %d",(unsigned long)scene->map_world,units88);
+            for (tab83=1;tab83<=MAP83;tab83++) {
+                char path[40];
+                snprintf(path,sizeof path,"sdmc:/menu92-%d.raw",tab83);
+                if (tab83<=MAP83) {
+                    for (int step=0;step<(tab83==ITEMS83?130:tab83==MAGIC83?152:75) && tab83;step++) {
+                        u32 keys=0,press=0;
+                        if ((tab83==MAGIC83 || tab83==ITEMS83) && (step==35 || step==49)) {
+                            keys=press=KEY_TOUCH;
+                            touch86((touchPosition){.px=step==35?298:22,.py=44},&keys,&press);
+                        }
+                        if (tab83==ITEMS83 && (step==76 || step==87 || step==98)) keys=press=KEY_DDOWN;
+                        if (tab83==MAGIC83 && (step==76 || step==89)) keys=press=KEY_DDOWN;
+                        circlePosition turn={.dx=tab83==ITEMS83 && step>=114?120:0};
+                        menu84(keys,press,&turn);
+                        if (tab83==MAGIC83 && (step==47 || step==73 || step==148)) {
+                            OSK_LOGI("CTR91 sign school %d mesh %u sprites %u mapped %u missing %u form %08lx %s",
+                                ctr_magic_school(),triangles86,sprites88,mapped86,missing88,(unsigned long)sign88,card.name);
+                            land_capture(step==47?"sdmc:/heal92.bgr":step==73?"sdmc:/cry92.bgr":"sdmc:/fire92.bgr");
+                        }
+                        if (tab83==ITEMS83 && step==113) land_capture("sdmc:/blade92.bgr");
+                        if ((tab83==MAGIC83 || tab83==ITEMS83) && (step==33 || step==47 || step==73))
+                            OSK_LOGI("CTR91 card %d step %d %s",tab83,step,card.name);
+                        if (tab83==ITEMS83 && step==73) land_capture("sdmc:/armor92.bgr");
+                        if ((tab83==ITEMS83 || tab83==MAGIC83) && (step==73 || step==128))
+                            OSK_LOGI("CTR91 preview %d %08lx triangles %u textured %u %s",tab83,
+                                (unsigned long)osk_ui_swf_item(),triangles86,mapped86,card.name);
+                        pace_30();
+                    }
+                    if (!tab83) break;
+                    char title[48];
+                    snprintf(title,sizeof title,"sdmc:/upper92-%d.bgr",tab83);
+                    land_capture(title);
+                    OSK_LOGI("CTR91 menu %d movie %d vertices %u",tab83,osk_ui_active(),vertices84);
+                }
+                show83(path);
+            }
+            tab83=0;
+            if (stream84) { begin84(); close84(); end84(); }
+            osk_app_teleport((float[]){21965,-45656,-118},2.35619f);
+            stage=2;t=0;
+        } else if (stage==2 && inside && scene->location_form==SHOP && t>65 &&
+                   osk_quest_get_stage(osk_quest_app_sys(),CLAW_QUEST)>=5) {
+            if (!land_capture("sdmc:/shop92.bgr")) break;
+            worldprobe93_capture();
+            stage=3;t=0;
+        } else if (stage==3 && active && d->speaker==LUCAN && t>35) {
+            static unsigned conversation_frames;
+            if (++conversation_frames<75) continue;
+            land_capture("sdmc:/lucan92.bgr");
+            home83(d); show83("sdmc:/talk83.raw");
+            stage=4;t=0;
+        } else if (stage==4 && !active) {
+            osk_app_teleport((float[]){-191,-437,0},3.14159f);
+            stage=5;t=0;
+        } else if (stage==5 && !inside && scene->location_form==0x3c && t>70) {
+            land_capture("sdmc:/return92.bgr");
+            OSK_LOGI("CTR91 route frames %u elapsed %lu ms",frames,(unsigned long)(osGetTime()-start));
+            remote_draws=0;
+            prev_uploads=uploads; prev_mapped=screen.mapped;
+            if (osk_app_travel(0x3c,0,(float[]){-2900,-43355,6141},1.8f)!=OSK_OK) break;
+            stage=6;t=0;
+        } else if ((stage==6 || stage==7) && t>100 && remote_draws && screen.last_parts) {
+            unsigned statics=osk_app_static_collision(NULL,NULL,NULL,NULL);
+            OSK_LOGI("CTR91 region %u x %.1f y %.1f cells %u static %u mapped %u uploads %u resident %u KiB evicted %u free %lu KiB",
+                     stage,scene->player_pos[0],scene->player_pos[1],(unsigned)scene->collision_cells,statics,
+                     screen.mapped-prev_mapped,uploads-prev_uploads,resident_bytes/1024,evictions,(unsigned long)linearSpaceFree()/1024);
+            if (!statics || !scene->collision_cells || uploads==prev_uploads || screen.mapped==prev_mapped ||
+                !land_capture(stage==6?"sdmc:/remote92.bgr":"sdmc:/stable92.bgr")) break;
+            home83(NULL); show83(stage==6?"sdmc:/remote92.raw":"sdmc:/stable92.raw");
+            OSK_LOGI("CTR91 radar world %08lx units %d",(unsigned long)scene->map_world,units88);
+            if (stage==7) {
+                osk_app_force_weather_now(0x000c8220);
+                stage=8;t=0;continue;
+            }
+            prev_uploads=uploads; prev_mapped=screen.mapped; remote_draws=0;
+            if (osk_app_travel(0x3c,0,(float[]){16683,-17984,-4450},0)!=OSK_OK) break;
+            stage=7;t=0;
+        } else if (stage>=8 && stage<=10 && t==45) {
+            OSK_LOGI("CTR93 sky stage %u weather %08lx precipitation %.2f cover %.2f type %d texture %d quads %u stars %u",
+                     stage,(unsigned long)scene->weather_form_id,scene->weather_precip,scene->weather_cover,
+                     (int)scene->weather_spgd_type,!!scene->weather_spgd_tex,p93_drawn,sky_ctr_stars_drawn);
+            if (!land_capture(stage==8?"sdmc:/rain93.bgr":stage==9?"sdmc:/snow93.bgr":"sdmc:/night93.bgr")) break;
+            if (stage==10) {
+                if (!osk_quest_app_sys()) break;
+                osk_app_set_time(12.f);
+                camera93_keys[0]=osk_path_key("textures/effects/fxsmokesoftsub01.dds");
+                camera93_keys[1]=osk_path_key("textures/effects/fxfluff.dds");
+                camera93_keys[2]=osk_path_key("textures/effects/fxpinedroppingssm.dds");
+                for (unsigned i=0;i<3;i++)
+                    osk_q_visual(osk_quest_app_sys(),camera93_forms[i],0x14,0,-1.f);
+                stage=11;t=0;continue;
+            }
+            if (stage==8) osk_app_force_weather_now(0x000c8221);
+            else {
+                osk_app_force_weather_now(0x00012f89);
+                osk_app_set_time(0.f);
+            }
+            stage++;t=0;
+        } else if (stage==11 && t==100) {
+            OSK_LOGI("CTR93 camera sprites fog %u fluff %u needles %u",
+                     camera93_sprites[0],camera93_sprites[1],camera93_sprites[2]);
+            for (unsigned i=0;i<3;i++)
+                osk_q_visual(osk_quest_app_sys(),camera93_forms[i],0x14,0,0.f);
+            if (!land_capture("sdmc:/camera93.bgr")) break;
+            if (osk_app_travel(0,BARROW,(float[]){-7329.4f,978.9f,573.1f},1.571f)!=OSK_OK) break;
+            stage=12;t=0;
+        } else if (stage==12 && t==30) {
+            /* Face the first chamber's overhead fxambbeamdust group. */
+            osk_app_teleport((float[]){-6810,1130,605},.48f);
+        } else if (stage==12 && t==90) {
+            OSK_LOGI("CTR93 world fire %u beams %u",worldprobe93_fire_draws,worldprobe93_beam_draws);
+            if (!scene->interior || scene->location_form!=BARROW || !land_capture("sdmc:/barrow93.bgr")) break;
+            if (osk_app_travel(CTR91_WORLD,0,ctr93_spawn,2.35619f)!=OSK_OK) break;
+            stage=13;t=0;
+        } else if (stage==13 && t>=45 && !scene->interior) {
+            stage=14;t=0;
+        } else if (stage==14) {
+            int result=combat93_check(t,scene);
+            if (result<0) break;
+            if (result>0) {
+                /* Replay only: populate the journal after the unmodified Lucan encounter. */
+                OskQuestSys *qs=osk_quest_app_sys();
+                if (!qs) break;
+                if (!osk_quest_is_running(qs,CLAW_QUEST)) osk_quest_start(qs,CLAW_QUEST);
+                if (osk_quest_get_stage(qs,CLAW_QUEST)<10) osk_quest_set_stage(qs,CLAW_QUEST,10);
+                tab83=JOURNAL83;
+                for (int step=0;step<120 && tab83==JOURNAL83;step++) {
+                    circlePosition turn={.dy=step>=86 && step<100?-110:0};
+                    menu84(0,0,&turn);
+                    pace_30();
+                }
+                if (tab83!=JOURNAL83 || !land_capture("sdmc:/upper92-5.bgr")) break;
+                show83("sdmc:/menu92-5.raw");
+                OSK_LOGI("CTR91 menu %d movie %d vertices %u",tab83,osk_ui_active(),vertices84);
+                OSK_LOGI("CTR93 journal selected %08lx MS13 stage %d",(unsigned long)journal_quest84(),
+                         (int)osk_quest_get_stage(qs,CLAW_QUEST));
+                osk_ui_box_enable(1);
+                static int answer=-1;
+                const char *choices[]={L93(yes),L93(no)};
+                if (!osk_ui_box(L93(close_journal),choices,2,answer_probe93,&answer)) break;
+                menu84(KEY_DRIGHT,KEY_DRIGHT,NULL);
+                show83("sdmc:/choice93.raw");
+                if (answer!=-1) break;
+                menu84(KEY_A,KEY_A,NULL);
+                if (answer!=1 || osk_ui_box_active() || tab83!=JOURNAL83) break;
+                OSK_LOGI("CTR93 modal choice 1 journal restored");
+                begin84(); close84(); end84();
+                tab83=0;
+                osk_app_pause(0);
+                static OskUiContext probe;
+                saves93_ui_context(&probe,scene);
+                float hour=scene->hour;
+                for (int j=0;j<300 && osk_save_io_busy();j++) {
+                    saves93_handle_io(); gspWaitForVBlank();
+                }
+                if (osk_save_io_busy()) break;
+                /* Set the app-save frame once. Polling the worker directly below
+                   avoids sample-time autosave ticks changing the latest slot. */
+                saves93_frame(&probe,scene,1.f/30,0);
+                if (saves93_save(1,&probe)!=1) break;
+                for (int j=0;j<300 && osk_save_io_busy();j++) {
+                    saves93_handle_io(); gspWaitForVBlank();
+                }
+                if (osk_app_saves_busy() || osk_save_io_busy() || osk_save_io_latest()!=1) break;
+                osk_app_set_time(hour>12?4:20);
+                if (!play_tick((OskInput){0}) || fabsf(scene->hour-hour)<1) break;
+                float changed=scene->hour;
+                if (!saves93_start_load(1)) break;
+                int loaded=0;
+                for (int j=0;j<300 && !loaded;j++) {
+                    loaded=saves93_handle_io(); gspWaitForVBlank();
+                }
+                if (loaded!=1 || osk_save_io_busy() || !play_tick((OskInput){0}) || fabsf(scene->hour-hour)>.2f) break;
+                OSK_LOGI("CTR93 save roundtrip PASS %.3f -> %.3f -> %.3f",hour,changed,scene->hour);
+                stage=15;t=0;continue;
+            }
+        } else if (stage==15 && t==1) {
+            if (!requests93_test_book()) break;
+            stage=16;t=0;
+        } else if (stage==16 && t==1) {
+            if (!requests93_test_lock()) break;
+            stage=17;t=0;
+        } else if (stage==17 && t==1) {
+            if (!requests93_test_craft()) break;
+            stage=18;t=0;
+        } else if (stage==18 && t==1) {
+            if (!requests93_test_container()) break;
+            stage=19;t=0;
+        } else if (stage==19 && t==1) {
+            if (!requests93_test_barter()) break;
+            if (!requests93_test_settings()) break;
+            stage=15;break;
+        }
+    }
+finish93:
+    OSK_LOGI("CTR93 exit begin");
+    osk_log_flush();
+    saves93_shutdown();
+    free(plates88); plates88=NULL;
+    if (chart88) { fclose(chart88); chart88=NULL; }
+    audio_stats_log("end");
+    OSK_LOGI("CTR96 texture cache %u KiB compact %u allocation failures %u",resident_bytes/1024,compact96,alloc_fail96);
+    OSK_LOGI("CTR93 skin vertices %u cached attributes %u rigid fast %u",skin_vertices,skin_cached,skin_rigid);
+    OSK_LOGI("CTR93 actor colors FaceGen %u skin %u hair %u",dyn_face_draws,dyn_skin_tints,dyn_hair_draws);
+    /* Fence the last draw, without submitting another UI pass on exit. */
+    acquired=false;
+    acquire_frame();
+    close84();
+    osk_ui_swf_shutdown();
+    for (int i=1;i<PAGES84;i++) free84(i);
+    if (stream84) { linearFree(stream84); stream84=NULL; }
+    C3D_FrameEnd(GX_CMDLIST_FLUSH);
+    acquired=false;
+    OSK_LOGI("CTR93 exit saves and UI released");
+    osk_log_flush();
+    OSK_LOGI("CTR91 play %s frames %u elapsed %lu ms empty %u IO errors %lu",
+             !replay || (exit_only?frames==12:stage==15)?"end":"failed",frames,start?(unsigned long)(osGetTime()-start):0ul,
+             screen.empty,(unsigned long)osk_file_read_errors()+read_errors);
+    OSK_LOGI("CTR91 GPU kicks %u lead %.3f ms wait %.3f ms",kick_frames,
+             1000.*kick_ticks/SYSCLOCK_ARM11/(kick_frames?kick_frames:1),
+             1000.*wait_ticks/SYSCLOCK_ARM11/(screen.submitted?screen.submitted:1));
+    OSK_LOGI("CTR91 triangles base %u lod_saved %u clip_saved %u sent %u",base_tri,lod_saved,clip_saved,screen.tris);
+    OSK_LOGI("CTR91 land cache hits %u builds %u",land_hits,land_builds);
+    OSK_LOGI("CTR91 batch reuse %u of %u",reused,screen.model_frames);
+    OSK_LOGI("CTR91 lod fallback %u matched %u to3d %u to2d %u",lod_fallback,lod_matched,lod_to3d,lod_to2d);
+    OSK_LOGI("CTR91 visibility candidates %u budget %u lost %u alpha %u kept %u",
+             candidates_seen,budget_skips,budget_lost,alpha_skips,kept_parts);
+    OSK_LOGI("CTR91 packets hits %u misses %u avoided %u occluded %u",packet_hits,packet_misses,avoided,occluded);
+    OSK_LOGI("CTR91 index hits %u misses %u copied %u",index_hits,index_misses,index_copied);
+    OSK_LOGI("CTR93 draws player %u other skins %u animated FX %u falloff %u palette %u",
+             dyn_body_parts,dyn_skin_parts-dyn_body_parts,dyn_animated_fx,dyn_falloff_fx,dyn_palette_fx);
+    OSK_LOGI("CTR92 dynamic skin %u fx %u sprites %u calls %u verts %u/%u/%u missing %u actors %s",
+             dyn_skin_parts,dyn_fx_parts,dyn_sprites,dyn_calls,dyn_skin_total,dyn_fx_total,dyn_ptc_total,
+             dyn_missing,resident_skip?"engine":"resident");
+    OSK_LOGI("CTR91 fully inside %u",inside_parts);
+    OSK_LOGI("CTR91 prepared before wait %u wraps %u",prepared,wrap_waits);
+    OSK_LOGI("CTR91 arena gaps %u outside %u",gap_reuses,gap_vertices);
+    OSK_LOGI("CTR91 vertices built %u retained %u log handoffs %lu",built_vertices,retained_vertices,
+             (unsigned long)osk_log_stats()->handoffs);
+    OSK_LOGI("CTR91 LAND rejected %u sent %u",land_rejected,screen.draws);
+    OSK_LOGI("CTR91 distant %u triangles saved %u",distant_draws,distant_draws*(coarse_count-distant_count)/3);
+    OSK_LOGI("CTR91 sky %u trees %u buildings %u water %u",sky_frames,tree_cards,building_cards,wet_cells);
+    OSK_LOGI("CTR91 scaled %u",scaled_frames);
+    memory("play shutdown");
+}

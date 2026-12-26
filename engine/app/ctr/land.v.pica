@@ -1,0 +1,29 @@
+.fvec projection[4]
+.fvec scale
+.fvec bias
+.fvec sun
+.constf unit(0.0,1.0,0.00048828125,0.003921569)
+.constf light(0.648074,0.351926,0.0,0.0)
+.out outpos position
+.out outclr color
+.out outuv texcoord0
+.proc main
+    mul r0.xyz, scale, v0
+    add r0.xyz, bias, r0
+    mov r0.w, unit.yyyy
+    dp4 outpos.x, projection[0], r0
+    dp4 outpos.y, projection[1], r0
+    dp4 outpos.z, projection[2], r0
+    dp4 outpos.w, projection[3], r0
+    mul r1.xy, unit.zzzz, r0
+    mov outuv.x, r1.xxxx
+    add outuv.y, unit.yyyy, r1.yyyy
+    dp3 r2.x, sun, v1
+    max r2.x, unit.xxxx, r2.xxxx
+    mul r2.x, light.yyyy, r2.xxxx
+    add r2.x, light.xxxx, r2.xxxx
+    mul r2.x, unit.wwww, r2.xxxx
+    mul outclr.xyz, v2, r2.xxxx
+    mov outclr.w, unit.yyyy
+    end
+.end

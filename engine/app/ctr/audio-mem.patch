@@ -1,0 +1,10 @@
+--- a/app.ctr.c
++++ b/app.ctr.c
+@@ -2717,5 +2717,6 @@
+ static void audio_init(void) {
+-    if (osk_audio_init(NULL) != OSK_OK) { OSK_LOGW("app: audio init failed"); return; }
++    OskAudioConfig ac = { .memory_bytes = 4u * 1024 * 1024, .threaded = 1 };
++    if (osk_audio_init(&ac) != OSK_OK) { OSK_LOGW("app: audio init failed"); return; }
+     osk_audio_set_occlusion_fn(app_audio_occlusion, NULL);
+     osk_soundscape_set_ref_enabled_fn(app_soundscape_ref_enabled, NULL);
+     /* voices_quests.osk / voices_generic.osk: the whole game's voice lines that voices.osk lacks, in two so that each stays

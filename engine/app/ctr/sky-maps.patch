@@ -1,0 +1,13 @@
+--- a/app.ctr.c
++++ b/app.ctr.c
+@@ -2704,2 +2704,6 @@
+ static OskGpuTexture sky_layer_texture(u64 key) {
++#ifdef OSK_CTR
++    extern OskGpuTexture ctr_sky_map(u64 key);
++    return ctr_sky_map(key);
++#else
+     u32 free_slot = 0xFFFFFFFFu, oldest = 0xFFFFFFFFu;
+@@ -2724,2 +2728,3 @@
+     return osk_res_texture_gpu(res);
++#endif
+ }

@@ -1,0 +1,15 @@
+--- player_body.c
++++ player_body.ctr.c
+@@ -2364,5 +2364,12 @@
+     tail_pose(r, B.pa);
+     if (r == &B.r3) ride_pose(r, f, dt);
++    /* Preview the normal standing idle even when the paused game froze a
++     * landing, attack or stagger. Do not advance gameplay or reset combat. */
++    extern int ctr95_preview_active(void);
++    if (r == &B.r3 && ctr95_preview_active()) {
++        if (!B.female || !gait_one(r, GK_FEMALE, GK_IDLE, 0.f, &r->clip[CL_IDLE], B.pa))
++            sample_into(r, CL_IDLE, 0.f, 1, B.pa);
++    }
+     osk_anim_model_matrices(&r->skel, B.pa, r->model);
+     if (r == &B.r3 && s_limp.on == 1) s_limp.on = osk_ragdoll_start(&s_limp.r, s_limp.def, s_limp.n, &r->skel, (const OskAnimMat34 *)r->model, r->world, &s_limp.mo) ? 2 : 0;
+     if (r == &B.r3 && s_limp.on == 2) osk_ragdoll_pose(&s_limp.r, &r->skel, r->world, r->model);

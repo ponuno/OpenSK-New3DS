@@ -1,0 +1,16 @@
+--- app.c
++++ app.ctr.c
+@@ -14149,5 +14149,12 @@
+         }
+     }
+-    mount("textures.osk");
++    { /* CTR draws from maps58; full exports may also supply the original pak. */
++        char path[512];
++        snprintf(path, sizeof path, "%stextures.osk", A.cfg.data_root);
++        OskFile probe;
++        OskResult r = osk_file_open(&probe, path);
++        if (r == OSK_OK) osk_file_close(&probe);
++        if (r != OSK_ERR_NOT_FOUND) mount("textures.osk");
++    }
+     { /* T-S1: texture mip-tail sidecar (osk-textail, osk/textail.h): optional, loaded by osk_res_init */
+         char path[512];

@@ -22,3 +22,23 @@ __pycache__/
 .claude/worktrees/
 .claude/settings.local.json
 dist/
+
+# New Nintendo 3DS build and test artifacts
+/snow_dump.txt
+*.cia
+*.cxi
+*.3dsx
+*.smdh
+*.bnr
+*.bgr
+OpenSK58/
+OpenSK58.sha256
+OpenSK58.sha256.tmp
+conversion.log
+
+# Editor and local build caches
+.vs/
+*.tlog
+*.pdb
+*.ilk
+CMakeUserPresets.json

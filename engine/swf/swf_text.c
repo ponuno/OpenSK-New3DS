@@ -441,6 +441,12 @@ void swfi_text_draw(P *p, Text *t, const float *m, const float *mul, const float
         }
         q.add = 0;
         q.rgba = col | (u32)(qa * 255.f + 0.5f) << 24;
+#ifdef OSK_CTR
+        if (!dark && upright) {
+            extern void ctr_field(const char *, unsigned, float, float, unsigned);
+            if (i == 0) ctr_field(t->s, t->len, q.x[0], q.y[0], q.rgba);
+        }
+#endif
         p->quads++;
         emit(user, &q);
     }

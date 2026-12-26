@@ -1,0 +1,9 @@
+--- a/engine/app/app.c
++++ b/engine/app/app.c
+@@ -15507,5 +15507,5 @@
+         if (sw & OSK_SH_WANT_MOVERS) wsh |= OSK_WORLD_SH_MOVERS;
+         if (sw & OSK_SH_WANT_STATIC) wsh |= OSK_WORLD_SH_STATIC;
+-#else
++#elif !defined(OSK_CTR) /* PICA has no shadow-map pass. */
+         wsh = OSK_WORLD_SH_MOVERS | OSK_WORLD_SH_STATIC;
+ #endif

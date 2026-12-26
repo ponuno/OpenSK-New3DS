@@ -1,0 +1,103 @@
+// One row per limiter interval, including the previous HUD and event loop.
+// The first six durations partition total. Other columns overlap them.
+enum { TRACE_ROWS=4096, TRACE_COLS=25 };
+// Frame comes from the ring index. Pack mode, requested (at most one
+// 30 Hz period in us) and the total's rounding correction into one word.
+typedef struct {
+    u32 meta,parts[6],rest[TRACE_COLS-10];
+} TraceRow;
+static TraceRow trace_rows[TRACE_ROWS];
+_Static_assert(sizeof(TraceRow)==88,"trace storage");
+_Static_assert(((SYSCLOCK_ARM11+29)/30)*1000000ULL/SYSCLOCK_ARM11<=65535,"pace_30");
+static unsigned trace_count,trace_slow,trace_peak;
+static u64 trace_last,hud_ticks,flush_ticks;
+static CtrWaitTicks trace_wait;
+static OskFileSyncStats trace_fs;
+
+static u32 trace_us(u64 ticks) {
+    return ticks*1000000ULL/SYSCLOCK_ARM11;
+}
+
+// Six truncated durations normally undershoot total by 0..5 us. Even
+// if ticks*1000000 wraps, the six u64 numerators sum to the total's
+// numerator plus k*2^64 (0<=k<=5). Adding k*floor(2^64/clock) back
+// leaves a correction in [-5,5], with all us arithmetic modulo 2^32.
+static const u32 trace_wrap_us=(u32)((~0ULL/SYSCLOCK_ARM11)+
+                                    (~0ULL%SYSCLOCK_ARM11==SYSCLOCK_ARM11-1));
+
+static void trace_store(TraceRow *dst,const u32 *r) {
+    u32 correction=r[2]+5;
+    for (unsigned j=0;j<6;j++) correction-=r[3+j];
+    unsigned wraps=0;
+    while (correction>10 && wraps<5) {
+        correction+=trace_wrap_us;
+        wraps++;
+    }
+    dst->meta=r[1] | (r[9]<<2) | (wraps<<18) | (correction<<21);
+    memcpy(dst->parts,r+3,sizeof dst->parts);
+    memcpy(dst->rest,r+10,sizeof dst->rest);
+}
+
+static void trace_load(u32 *r,unsigned i) {
+    const TraceRow *src=&trace_rows[i%TRACE_ROWS];
+    u32 meta=src->meta;
+    r[0]=i+1;
+    r[1]=meta&3;
+    r[2]=(meta>>21)-5-((meta>>18)&7)*trace_wrap_us;
+    memcpy(r+3,src->parts,sizeof src->parts);
+    for (unsigned j=0;j<6;j++) r[2]+=r[3+j];
+    r[9]=(meta>>2)&65535;
+    memcpy(r+10,src->rest,sizeof src->rest);
+}
+
+static void trace_begin(void) {
+    trace_wait=ctr_wait;
+    trace_fs=*osk_file_game_thread_stats();
+    trace_last=svcGetSystemTick();
+}
+
+static void trace_frame(u64 begin,u64 app,u64 prof,u64 render,u64 pace,u64 models,
+                        u64 wait,unsigned loaded,unsigned wraps,bool drawn) {
+    u64 end=svcGetSystemTick();
+    const OskFileSyncStats *fs=osk_file_game_thread_stats();
+    unsigned mode=!drawn?3:scene->interior?2:scale_scene && low_target?1:0;
+    u32 row[]={
+        trace_count+1,mode,trace_us(end-trace_last),trace_us(begin-trace_last),
+        trace_us(app-begin),trace_us(prof-app),trace_us(render-prof),trace_us(pace-render),
+        trace_us(end-pace),trace_us(pace_requested),trace_us(wait_ticks-wait),
+        drawn?(u32)(gpu_previous_ms*1000):0,trace_us(models),drawn?trace_us(submit_ticks):0,
+        fs->us-trace_fs.us,fs->reads-trace_fs.reads,fs->bytes-trace_fs.bytes,
+        trace_us(ctr_wait.write-trace_wait.write),trace_us(ctr_wait.lock-trace_wait.lock),
+        trace_us(ctr_wait.sem-trace_wait.sem),trace_us(ctr_wait.sleep-trace_wait.sleep),
+        uploads-loaded,wrap_waits-wraps,trace_us(hud_ticks),trace_us(flush_ticks)
+    };
+    _Static_assert(sizeof row==TRACE_COLS*sizeof(u32),"trace schema");
+    trace_store(&trace_rows[trace_count++%TRACE_ROWS],row);
+    if (drawn) {
+        trace_slow+=row[2]>60000;
+        if (row[2]>trace_peak) trace_peak=row[2];
+    }
+    trace_last=end;
+    trace_fs=*fs;
+    trace_wait=ctr_wait;
+    hud_ticks=flush_ticks=0;
+}
+
+static void trace_save(void) {
+    unsigned n=trace_count<TRACE_ROWS?trace_count:TRACE_ROWS;
+    FILE *fp=fopen("sdmc:/OpenSK93.csv","w");
+    if (!fp) { OSK_LOGE("CTR91 trace open failed"); return; }
+    static char buffer[32768];
+    setvbuf(fp,buffer,_IOFBF,sizeof buffer);
+    fputs("frame,mode,total,outer,app,prof,render,post,pace,requested,gpu_wait,gpu_prev,"
+          "models,submit,io,reads,bytes,write,lock,sem,sleep,uploads,wraps,hud,flush\n",fp);
+    for (unsigned i=trace_count-n;i<trace_count;i++) {
+        u32 r[TRACE_COLS];
+        trace_load(r,i);
+        for (unsigned j=0;j<TRACE_COLS;j++)
+            fprintf(fp,"%lu%c",(unsigned long)r[j],j+1==TRACE_COLS?'\n':',');
+    }
+    int error=ferror(fp);
+    if (fclose(fp) || error) { OSK_LOGE("CTR91 trace write failed"); return; }
+    OSK_LOGI("CTR91 trace rows %u ticks %u drawn_over60 %u peak_us %u",n,trace_count,trace_slow,trace_peak);
+}

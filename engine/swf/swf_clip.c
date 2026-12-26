@@ -1046,7 +1046,79 @@ SwfStats swf_stats(const P *p) {
 SwfVal swf_undef(void) { return V_undef(); }
 SwfVal swf_num(double n) { return V_num(n); }
 SwfVal swf_bool(int b) { return V_bool(b); }
-SwfVal swf_string(P *p, const char *s) { return V_str(swfi_cstr(p, s ? s : "")); }
+#ifdef OSK_CTR
+/* Bethesda's Russian string files hold Windows-1251 bytes; SWF strings are UTF-8. */
+static const char *ctr_ui_label(const char *s) {
+    static const struct { const char *en, *ru; } t[] = {
+        {"ALL","ВСЕ"}, {"WEAPONS","ОРУЖИЕ"}, {"APPAREL","БРОНЯ"}, {"POTIONS","ЗЕЛЬЯ"}, {"SCROLLS","СВИТКИ"},
+        {"FOOD","ЕДА"}, {"INGREDIENTS","ИНГРЕДИЕНТЫ"}, {"BOOKS","КНИГИ"}, {"KEYS","КЛЮЧИ"}, {"MISC","РАЗНОЕ"},
+        {"FAVORITES","ИЗБРАННОЕ"}, {"ALTERATION","ИЗМЕНЕНИЕ"}, {"ILLUSION","ИЛЛЮЗИЯ"}, {"DESTRUCTION","РАЗРУШЕНИЕ"},
+        {"CONJURATION","КОЛДОВСТВО"}, {"RESTORATION","ВОССТАНОВЛЕНИЕ"}, {"SHOUTS","КРИКИ"}, {"POWERS","СИЛЫ"},
+        {"ACTIVE EFFECTS","АКТИВНЫЕ ЭФФЕКТЫ"}, {"Light Armor","Лёгкая броня"}, {"Heavy Armor","Тяжёлая броня"},
+        {"Novice","Новичок"}, {"Apprentice","Ученик"}, {"Adept","Адепт"}, {"Expert","Эксперт"}, {"Master","Мастер"},
+        {"Lesser Power","Малая сила"}, {"Power","Сила"}, {"Once a day","Раз в день"}, {"At Will","По желанию"},
+        {"Disease","Болезнь"}, {"Affliction","Недуг"}, {"Active","Активно"}, {"Active Effect","Активный эффект"},
+        {"Prisoner","Пленник"}, {"Nord","Норд"}, {"Yes","Да"}, {"No","Нет"},
+        {"Are you sure you want this perk?","Вы уверены, что хотите выбрать это умение?"},
+        {"Press Triangle to make Legendary","Нажмите △, чтобы сделать навык легендарным"},
+    };
+    for (unsigned i=0;i<sizeof t/sizeof *t;i++) if (!strcmp(s,t[i].en)) return t[i].ru;
+    return NULL;
+}
+static u32 cp1251_code(unsigned c) {
+    if (c < 0x80) return c;
+    if (c >= 0xC0) return 0x410 + (c - 0xC0);
+    static const u16 t[64] = {
+        0x0402,0x0403,0x201A,0x0453,0x201E,0x2026,0x2020,0x2021,0x20AC,0x2030,0x0409,0x2039,0x040A,0x040C,0x040B,0x040F,
+        0x0452,0x2018,0x2019,0x201C,0x201D,0x2022,0x2013,0x2014,0x0098,0x2122,0x0459,0x203A,0x045A,0x045D,0x045B,0x045F,
+        0x00A0,0x040E,0x045E,0x0408,0x00A4,0x0490,0x00A6,0x00A7,0x0401,0x00A9,0x0404,0x00AB,0x00AC,0x00AD,0x00AE,0x0407,
+        0x00B0,0x00B1,0x0406,0x0456,0x0491,0x00B5,0x00B6,0x00B7,0x0451,0x2116,0x0454,0x00BB,0x0458,0x0405,0x0455,0x0457};
+    return t[c - 0x80];
+}
+static int ctr_utf8(const unsigned char *p) {
+    while (*p) {
+        unsigned b = *p++;
+        if (b < 128) continue;
+        if (b < 194 || b > 244 || (b == 224 && *p < 160) || (b == 237 && *p >= 160) ||
+            (b == 240 && *p < 144) || (b == 244 && *p >= 144)) return 0;
+        for (int n = b < 224 ? 1 : b < 240 ? 2 : 3; n; n--)
+            if ((*p++ & 192) != 128) return 0;
+    }
+    return 1;
+}
+static const char *cp1251_utf8(const char *s, char *buf, size_t cap) {
+    size_t o = 0;
+    for (; *s && o + 3 < cap; s++) {
+        u32 c = cp1251_code((u8)*s);
+        if (c < 0x80) buf[o++] = (char)c;
+        else if (c < 0x800) buf[o++] = (char)(0xC0 | (c >> 6)), buf[o++] = (char)(0x80 | (c & 63));
+        else buf[o++] = (char)(0xE0 | (c >> 12)), buf[o++] = (char)(0x80 | ((c >> 6) & 63)), buf[o++] = (char)(0x80 | (c & 63));
+    }
+    buf[o] = 0;
+    return buf;
+}
+#endif
+SwfVal swf_string(P *p, const char *s) {
+#ifdef OSK_CTR
+    if (s) {
+        const char *ru = ctr_ui_label(s);
+        if (ru) return V_str(swfi_cstr(p, ru));
+    }
+    char buf[512];
+    char *heap = NULL;
+    if (s && !ctr_utf8((const unsigned char *)s)) {
+        size_t n = strlen(s);
+        if (n > (SIZE_MAX - 1) / 3) return V_str(swfi_cstr(p, ""));
+        char *b = n < sizeof buf / 3 ? buf : (heap = malloc(n * 3 + 1));
+        if (b) s = cp1251_utf8(s, b, n < sizeof buf / 3 ? sizeof buf : n * 3 + 1);
+    }
+    SwfVal v = V_str(swfi_cstr(p, s ? s : ""));
+    free(heap);
+    return v;
+#else
+    return V_str(swfi_cstr(p, s ? s : ""));
+#endif
+}
 SwfVal swf_object(P *p) { return V_obj(swfi_newobj(p)); }
 SwfVal swf_array(P *p) { return V_obj(&swfi_newarr(p)->o); }
 void swf_push(P *p, Val a, Val v) { if (as_arr(a)) swfi_arr_push(p, as_arr(a), v); }

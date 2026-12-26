@@ -1,0 +1,14 @@
+--- ui_swf_skills.c
++++ ui_swf_skills.c
+@@ -78,4 +78,11 @@
+     if (osk_file_open(&F.f, path) != OSK_OK && osk_file_open(&F.f, "ux0:data/opensk/skillsky.osk") != OSK_OK) return;
+     F.size = (u32)osk_file_size(&F.f);
++#ifdef OSK_CTR
++    extern int ctr95_skill_sky(OskFile *, u32, OskSkillArt *, int *);
++    F.ready = ctr95_skill_sky(&F.f, F.size, F.art, F.img);
++    osk_file_close(&F.f);
++    OSK_LOGI("CTR95 skills sky ready %d", F.ready);
++    return;
++#endif
+     F.px = F.size > sizeof(OskSkillSkyHeader) && F.size < 8u << 20 ? malloc(F.size) : NULL;
+     F.busy = 1;

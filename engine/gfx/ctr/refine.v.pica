@@ -1,0 +1,18 @@
+; Project before subdivision: all masks are affine in homogeneous space.
+.fvec projection[4], mode
+.constf unit(0,1,0,0)
+.out pos position
+.out data dummy
+.proc main
+    mov r0.xyz, v0
+    mov r0.w, unit.y
+    dp4 pos.x, projection[0], r0
+    dp4 pos.y, projection[1], r0
+    dp4 pos.z, projection[2], r0
+    dp4 pos.w, projection[3], r0
+    mov data.x, v2.x
+    add data.y, unit.y, -v2.y
+    mov data.z, v1.x
+    dp3 data.w, mode, v3
+    end
+.end

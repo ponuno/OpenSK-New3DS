@@ -1,0 +1,16 @@
+--- a/engine/app/app.c
++++ b/engine/app/app.c
+@@ -2406,5 +2406,6 @@
+         return;
+     }
++    const u32 env_size = e->size;
+     e = osk_assets_find(osk_path_key(OSK_ENV_ROOMS_KEY_PATH), &pak);
+     void *rooms = e ? malloc(e->size) : NULL;
+     if (rooms) {
+@@ -2439,5 +2440,5 @@
+     osk_env_evaluate(&A.env, &A.env_state);
+     A.env_ok = 1;
+-    OSK_LOGI("app: env ok (%u bytes), weather %08x hour %.1f", e ? (unsigned)e->size : 0u,
++    OSK_LOGI("app: env ok (%u bytes), weather %08x hour %.1f", (unsigned)env_size,
+              (unsigned)A.env_state.weather_form_id, (double)A.env_state.hour);
+ }

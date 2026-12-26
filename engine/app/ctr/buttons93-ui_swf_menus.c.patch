@@ -1,0 +1,16 @@
+--- ui_swf_menus.c
++++ ui_swf_menus.c
+@@ -433,11 +433,10 @@
+     V.barter = 0;
+     V.pickpocket = 0;
+     open_lists(NULL);
+-    /* "Charge" is on R2 there, which a Vita has not got: SELECT, for which the movie has no picture */
++    /* CTR draws PS3_RT as SELECT; keep the localized charge label. */
+     SwfVal art = swf_object(W.p), a[2] = {art, swf_num(3)};
+-    swfm_sets(art, "PCArt", "None"), swfm_sets(art, "XBoxArt", "None"), swfm_sets(art, "PS3Art", "None");
++    swfm_sets(art, "PCArt", "None"), swfm_sets(art, "XBoxArt", "None"), swfm_sets(art, "PS3Art", "PS3_RT");
+     swfm_call("Menu_mc.BottomBar_mc.SetButtonArt", 2, a);
+-    swf_alias(W.p, "$Charge", "[Select] ");
+     if (V.nsaved) {
+         SwfVal s[16];
+         for (int i = 0; i < V.nsaved; i++) s[i] = swf_num(V.saved[i]);

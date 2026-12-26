@@ -23,6 +23,9 @@ typedef struct OskUiSwfHost {
 
 /* root: the data folder; the movies are there, else in ux0:data/opensk/. */
 void osk_ui_swf_init(const char *root, const OskUiSwfHost *host);
+#ifdef OSK_CTR
+void osk_ui_swf_shutdown(void);
+#endif
 /* Once a frame, whatever is on screen: lets go of the movie when its screen closed. */
 void osk_ui_swf_tick(void);
 /* A movie over the running game (conversations) when no menu is open: call every frame before the game gets the input.

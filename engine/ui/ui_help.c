@@ -11,6 +11,20 @@
 /* ---- the controls' names in a text: "Press [Activate] to ..." ---- */
 static const char *button_word(u32 b) {
     switch (b) {
+#ifdef OSK_CTR
+    case OSK_BTN_CROSS: return "A";
+    case OSK_BTN_CIRCLE: return "B";
+    case OSK_BTN_SQUARE: return "Y";
+    case OSK_BTN_TRIANGLE: return "X";
+    case OSK_BTN_L: return "L";
+    case OSK_BTN_R: return "R";
+    case OSK_BTN_UP: return "Вверх";
+    case OSK_BTN_DOWN: return "Вниз";
+    case OSK_BTN_LEFT: return "Влево";
+    case OSK_BTN_RIGHT: return "ZR";
+    case OSK_BTN_SELECT: return "Сенсорный экран";
+    default: return "ZL";
+#else
     case OSK_BTN_CROSS: return "X";
     case OSK_BTN_CIRCLE: return "Circle";
     case OSK_BTN_SQUARE: return "Square";
@@ -23,16 +37,24 @@ static const char *button_word(u32 b) {
     case OSK_BTN_RIGHT: return "Right";
     case OSK_BTN_SELECT: return "Select";
     default: return "Start";
+#endif
     }
 }
 static const char *control_word(const char *t, u32 n, int menu) {
     static const char *const k_fixed[][2] = {
+#ifdef OSK_CTR
+        {"Look","C-стик"},{"Move","Стик"},{"Favorites","Вверх"},{"Pause","START"},{"Wait","SELECT"},
+        {"Accept","A"},{"Cancel","B"},{"RotatePick","Стик"},{"RotateLock","C-стик"},{"LeftEquip","L"},
+        {"RightEquip","R"},{"ChargeItem","SELECT"},{"XButton","Y"},{"YButton","X"},{"NextPage","R"},
+        {"PrevPage","L"},{"Rotate","C-стик"},{"Left","Влево"},{"Right","Вправо"},
+#else
         {"Look", "the right stick"}, {"Move", "the left stick"}, {"Favorites", "Up"}, {"Pause", "Start"}, {"Wait", "Select + Triangle"},
         {"Accept", "X"}, {"Cancel", "Circle"}, {"RotatePick", "the left stick"}, {"RotateLock", "the right stick"}, {"LeftEquip", "L"},
         {"RightEquip", "R"}, {"ChargeItem", "Select"}, {"XButton", "Square"}, {"YButton", "Triangle"}, {"NextPage", "R"}, {"PrevPage", "L"},
         {"Rotate", "the right stick"}, {"Left", "Left"}, {"Right", "Right"},
+#endif
     };
-    if (menu && n == 8 && !strncmp(t, "Activate", 8)) return "X"; /* the menus' keys are never moved */
+    if (menu && n == 8 && !strncmp(t, "Activate", 8)) return button_word(OSK_BTN_CROSS);
     for (u32 i = 0; i < OSK_ARRAY_COUNT(k_fixed); i++)
         if (strlen(k_fixed[i][0]) == n && !strncmp(k_fixed[i][0], t, n)) return k_fixed[i][1];
     for (int i = 0; i < OSK_ACT_COUNT; i++) {

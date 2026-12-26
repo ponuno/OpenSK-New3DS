@@ -1,0 +1,16 @@
+--- actor.c
++++ actor.ctr.c
+@@ -6567,5 +6567,5 @@
+         mount_if("actors.osk", 0);
+         mount_if("actors_npc.osk", 0);
+-        mount_if("actors_npc_tex.osk", 0);    /* A1: every texture actors_npc.osk references (scripts/build_actor_tex.sh) */
++        mount_opt("actors_npc_tex.osk"); /* CTR: textures in maps58 */
+         /* T-INTROVIS: NPC meshes + textures added after the outfit fix (ARMO slot conflicts), without rebuilding the
+          * 190 MB actors_npc.osk (scripts/build_npc_fix.sh) */
+@@ -6586,5 +6586,5 @@
+         mount_opt("actors_made_static_tex.osk");
+         mount_if("actors_static.osk", 0);     /* F4: weapons / shields (osk-mesh --list actors_static_needed.txt) */
+-        mount_if("actors_static_tex.osk", 0); /* F4: their textures (osk-mesh --textures --tex-out) */
++        mount_opt("actors_static_tex.osk"); /* CTR: textures in maps58 */
+         mount_if("navmesh.osk", osk_nav_cell_key(0x3C, osk_rec_grid_key(5, -11))); /* F5: navmeshes + furniture */
+         mount_if("navroute.osk", osk_nav_route_key(0x3C));

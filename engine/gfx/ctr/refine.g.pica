@@ -1,0 +1,148 @@
+; Three (projected position, uv/grey/beta) pairs, three pairs of
+; opposite vertices, then three 8-wide rings padded with the center.
+.gsh variable c40 3
+.entry refine
+.fvec mask
+.constf k(1,0.5,0.3333333333,8)
+.out pos position
+.out tint color
+.out uv texcoord0
+.proc writeVertex
+    mov pos, r14
+    mov uv.xy, r15
+    mov tint.xyz, r15.z
+    mov tint.w, k.x
+    emit
+.end
+.proc refine
+    ; P' = P + beta * (sum(padded ring) - 8P)
+    mov r0, c1
+    mov r1, c3
+    mov r2, c5
+    mov r3, c13
+    add r3, c14, r3
+    add r3, c15, r3
+    add r3, c16, r3
+    add r3, c17, r3
+    add r3, c18, r3
+    add r3, c19, r3
+    add r3, c20, r3
+    mad r3, -r0, k.w, r3
+    mad r3, r3, c2.w, r0
+    mov r4, c21
+    add r4, c22, r4
+    add r4, c23, r4
+    add r4, c24, r4
+    add r4, c25, r4
+    add r4, c26, r4
+    add r4, c27, r4
+    add r4, c28, r4
+    mad r4, -r1, k.w, r4
+    mad r4, r4, c4.w, r1
+    mov r5, c29
+    add r5, c30, r5
+    add r5, c31, r5
+    add r5, c32, r5
+    add r5, c33, r5
+    add r5, c34, r5
+    add r5, c35, r5
+    add r5, c36, r5
+    mad r5, -r2, k.w, r5
+    mad r5, r5, c6.w, r2
+    ; Edge masks: CC (5,5,1,1)/12; Loop (3,3,1,1)/8.
+    add r6, r0, r1
+    add r7, r1, r2
+    add r8, r2, r0
+    mov r9, c7
+    add r9, c8, r9
+    mul r9, mask.y, r9
+    mad r6, r6, mask.x, r9
+    mov r9, c9
+    add r9, c10, r9
+    mul r9, mask.y, r9
+    mad r7, r7, mask.x, r9
+    mov r9, c11
+    add r9, c12, r9
+    mul r9, mask.y, r9
+    mad r8, r8, mask.x, r9
+    mov r9, c2
+    mov r10, c4
+    mov r11, c6
+    add r12, r9, r10
+    mul r12, k.y, r12
+    add r13, r10, r11
+    mul r13, k.y, r13
+    mov r15, mask
+    cmp k.y, lt, lt, r15.z
+    jmpc cmp.x, loopMode
+    ; CC: fan of six triangles around the original face point.
+    add r14, r0, r1
+    add r14, r14, r2
+    mul r14, k.z, r14
+    add r15, r9, r10
+    add r15, r15, r11
+    mul r15, k.z, r15
+    setemit 0
+    call writeVertex
+    mov r14, r3
+    mov r15, r9
+    setemit 1
+    call writeVertex
+    mov r14, r6
+    mov r15, r12
+    setemit 2, prim
+    call writeVertex
+    mov r14, r4
+    mov r15, r10
+    setemit 1, prim inv
+    call writeVertex
+    mov r14, r7
+    mov r15, r13
+    setemit 2, prim
+    call writeVertex
+    mov r14, r5
+    mov r15, r11
+    setemit 1, prim inv
+    call writeVertex
+    mov r14, r8
+    add r15, r11, r9
+    mul r15, k.y, r15
+    setemit 2, prim
+    call writeVertex
+    mov r14, r3
+    mov r15, r9
+    setemit 1, prim inv
+    call writeVertex
+    end
+loopMode:
+    mov r14, r6
+    mov r15, r12
+    setemit 0
+    call writeVertex
+    mov r14, r7
+    mov r15, r13
+    setemit 1
+    call writeVertex
+    mov r14, r4
+    mov r15, r10
+    setemit 2, prim inv
+    call writeVertex
+    mov r14, r8
+    add r15, r11, r9
+    mul r15, k.y, r15
+    setemit 2, prim
+    call writeVertex
+    mov r14, r5
+    mov r15, r11
+    setemit 0, prim inv
+    call writeVertex
+    mov r14, r6
+    mov r15, r12
+    setemit 0
+    call writeVertex
+    mov r14, r3
+    mov r15, r9
+    setemit 1, prim inv
+    call writeVertex
+    end
+.end

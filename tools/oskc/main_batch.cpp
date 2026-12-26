@@ -26,6 +26,7 @@
 #include <map>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 using namespace osk;
@@ -34,7 +35,8 @@ static void usage() {
     std::fprintf(stderr,
                  "usage: osk-batch --world in.osk --meshes meshes.osk --out out.osk [--data <Skyrim Data>]\n"
                  "                 [--plugins Skyrim.esm,Update.esm] [--max-radius R] [--split N] [--min-refs N]\n"
-                 "                 [--max-tris N] [--no-lod] [--lod-ratio F] [--lod-distance D] [--report file]\n");
+                 "                 [--max-tris N] [--no-lod] [--lod-ratio F] [--lod-distance D] [--report file]\n"
+                 "                 [--overlay] [--ctr-static (requires --data)]\n");
 }
 
 static bool read_names(const std::string &path, std::unordered_map<u64, std::string> &names) {
@@ -58,7 +60,7 @@ static bool read_names(const std::string &path, std::unordered_map<u64, std::str
 int main(int argc, char **argv) {
     std::string in, meshes_path, out, data_dir, report, plugins = "Skyrim.esm,Update.esm";
     batch::Options opt;
-    bool overlay = false;
+    bool overlay = false, ctr_static = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&]() -> const char * {
@@ -79,10 +81,11 @@ int main(int argc, char **argv) {
         else if (a == "--lod-distance") opt.lod_distance = (f32)std::atof(next());
         else if (a == "--report") report = next();
         else if (a == "--overlay") overlay = true;
+        else if (a == "--ctr-static") ctr_static = true;
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else { std::fprintf(stderr, "unknown arg %s\n", a.c_str()); usage(); return 2; }
     }
-    if (in.empty() || meshes_path.empty() || out.empty()) { usage(); return 2; }
+    if (in.empty() || meshes_path.empty() || out.empty() || (ctr_static && data_dir.empty())) { usage(); return 2; }
     auto t0 = std::chrono::steady_clock::now();
     auto secs = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
 
@@ -110,6 +113,31 @@ int main(int argc, char **argv) {
         if (!ok) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
         have_esm = true;
     }
+    // Conservative veto: form IDs in quest aliases, conditions and script properties
+    // need not be word aligned. False positives only leave more objects unbatched.
+    std::unordered_set<u32> protected_ids;
+    if (ctr_static) {
+        for (const auto &rec : lo.records()) {
+            if (rec.deleted() || lo.winner(rec.form_id) != &rec) continue;
+            esm::RecordData body;
+            if (!lo.read(rec, body)) {
+                std::fprintf(stderr, "cannot check dependencies of %08x\n", rec.form_id);
+                return 1;
+            }
+            for (const auto &s : body.subs()) {
+                if (rec.type != esm::tag("QUST") && s.type != esm::tag("VMAD") && s.type != esm::tag("CTDA") &&
+                    s.type != esm::tag("XLKR") && s.type != esm::tag("XESP")) continue;
+                for (size_t i = 0; i + 4 <= s.size; i++) {
+                    u32 id;
+                    std::memcpy(&id, s.data + i, 4);
+                    if (!id || (id >> 24) > lo.plugins()[rec.plugin]->masters.size()) continue;
+                    id = lo.resolve(rec.plugin, id);
+                    const auto *r = lo.winner(id);
+                    if (r && (r->type == esm::tag("STAT") || r->type == esm::tag("REFR"))) protected_ids.insert(id);
+                }
+            }
+        }
+    }
     std::map<std::string, int> veto;
     std::unordered_map<u32, bool> base_ok;
     batch::RefFilter filter = [&](const OskCellRef &r) -> bool {
@@ -118,6 +146,18 @@ int main(int argc, char **argv) {
         if (!rr) { veto["ref not in ESM"]++; return false; }
         esm::RecordData d;
         if (!lo.read(*rr, d)) { veto["ref unreadable"]++; return false; }
+        if (ctr_static) {
+            if (rr->type != esm::tag("REFR") || rr->group_kind != esm::GRP_CELL_TEMPORARY ||
+                protected_ids.count(r.form_id) || protected_ids.count(r.base_form_id)) {
+                veto["not temporary / quest or script dependency"]++;
+                return false;
+            }
+            for (const auto &s : d.subs())
+                if (s.type != esm::tag("NAME") && s.type != esm::tag("DATA") && s.type != esm::tag("XSCL")) {
+                    veto["nontrivial placement"]++;
+                    return false;
+                }
+        }
         if (d.find(esm::tag("XESP"))) { veto["enable parent (XESP)"]++; return false; }
         if (d.find(esm::tag("VMAD"))) { veto["ref script (VMAD)"]++; return false; }
         auto bit = base_ok.find(r.base_form_id);
@@ -126,8 +166,10 @@ int main(int argc, char **argv) {
             const esm::Record *br = lo.winner(r.base_form_id);
             esm::RecordData bd;
             if (br && lo.read(*br, bd) && !bd.find(esm::tag("VMAD"))) {
-                if (br->type == esm::tag("STAT")) ok = true;
-                else if (br->type == esm::tag("TREE")) ok = !bd.find(esm::tag("PFIG")); // harvestable trees change
+                if (br->type == esm::tag("STAT"))
+                    ok = !ctr_static || (!(br->flags & esm::REC_STAT_MARKER) && !bd.find(esm::tag("DEST")) &&
+                                         !bd.find(esm::tag("DSTD")) && !bd.find(esm::tag("DMDL")));
+                else if (!ctr_static && br->type == esm::tag("TREE")) ok = !bd.find(esm::tag("PFIG")); // harvestable trees change
             }
             bit = base_ok.emplace(r.base_form_id, ok).first;
         }
@@ -173,11 +215,17 @@ int main(int argc, char **argv) {
             for (auto &m : ms) batch_meshes.push_back(std::move(m));
         }
         if (overlay && !batched) continue;
-        if (!w.add(e.key, e.type, b.data(), b.size(), name, e.flags)) std::fprintf(stderr, "warning: duplicate %s\n", name.c_str());
+        if (!w.add(e.key, e.type, b.data(), b.size(), name, e.flags)) {
+            std::fprintf(stderr, "warning: duplicate %s\n", name.c_str());
+            if (ctr_static) return 1;
+        }
         out_bytes += b.size();
     }
     for (const auto &m : batch_meshes) {
-        if (!w.add(m.key, OSK_ASSET_MESH, m.bytes.data(), m.bytes.size(), m.name)) std::fprintf(stderr, "warning: duplicate %s\n", m.name.c_str());
+        if (!w.add(m.key, OSK_ASSET_MESH, m.bytes.data(), m.bytes.size(), m.name)) {
+            std::fprintf(stderr, "warning: duplicate %s\n", m.name.c_str());
+            if (ctr_static) return 1;
+        }
         out_bytes += m.bytes.size();
     }
     if (invalid || !w.finish()) {

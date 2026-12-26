@@ -27,13 +27,17 @@ static struct {
     f32 held_s;
 } S = {.writing = -1};
 
-void osk_app_saves_init(u8 *img, u32 cap, OskAppSaveExtraFn extra, void *user) {
+void osk_app_saves_shutdown(void) {
     if (S.own) free(S.img);
     memset(&S, 0, sizeof S);
-    if (!img) img = (u8 *)malloc(cap), S.own = img != NULL;
-    S.img = img, S.cap = img ? cap : 0, S.extra = extra, S.user = user;
     S.writing = -1;
     S.off = 1;
+}
+
+void osk_app_saves_init(u8 *img, u32 cap, OskAppSaveExtraFn extra, void *user) {
+    osk_app_saves_shutdown();
+    if (!img) img = (u8 *)malloc(cap), S.own = img != NULL;
+    S.img = img, S.cap = img ? cap : 0, S.extra = extra, S.user = user;
 }
 u8 *osk_app_saves_image(u32 *cap) {
     if (cap) *cap = S.cap;

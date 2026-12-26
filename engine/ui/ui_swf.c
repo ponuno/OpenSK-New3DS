@@ -20,6 +20,26 @@
 
 #define MAX_IMAGES 12
 
+#ifdef OSK_CTR
+/* Temporary SWF decompression fallback: menus are opened while the bulk pool is
+ * full, but linear memory keeps a few MiB free. A contiguous 3 MiB scratch is
+ * reserved before world streaming fragments the linear heap; if two movies
+ * overlap, the second falls back to a per-load allocation. The compact image is
+ * moved to the normal allocator as soon as its pictures are taken. */
+extern void *linearAlloc(size_t size);
+extern void linearFree(void *ptr);
+extern u32 linearSpaceFree(void);
+#define SWF_SCRATCH_BYTES (3u << 20)
+static u8 *s_swf_scratch;
+static atomic_int s_swf_scratch_busy;
+static void release_pak(u8 *pak, int kind) {
+    if (!pak) return;
+    if (kind == 2) atomic_store(&s_swf_scratch_busy, 0);
+    else if (kind == 1) linearFree(pak);
+    else free(pak);
+}
+#endif
+
 SwfUi ui_swf;
 #define W ui_swf
 
@@ -58,6 +78,7 @@ typedef struct Movie {
     atomic_int read;   /* 0 reading, 1 read, -1 failed */
     int reading;
     u8 *pak;           /* the reader's while it reads */
+    int pak_linear;    /* pak is the temporary linear decompression buffer */
     u32 size, fetched; /* the movie; what the card gave of it */
     int img[MAX_IMAGES];
     u32 nimg;
@@ -97,6 +118,13 @@ static int menu_of(OskUiScreen s) {
 void osk_ui_swf_init(const char *root, const OskUiSwfHost *host) {
     L.host = *host;
     snprintf(L.root, sizeof L.root, "%s", root ? root : "ux0:data/opensk/");
+#ifdef OSK_CTR
+    if (!s_swf_scratch) {
+        s_swf_scratch = linearAlloc(SWF_SCRATCH_BYTES);
+        if (s_swf_scratch) OSK_LOGI("CTR93 SWF scratch %u KiB free %u KiB", SWF_SCRATCH_BYTES >> 10,
+                                     (unsigned)linearSpaceFree() >> 10);
+    }
+#endif
     L.ready = 1;
     osk_ui_titles_prewarm();
 }
@@ -111,32 +139,77 @@ static int movie_open(OskFile *f, const char *dir, const char *name) {
     }
     return 0;
 }
-static u8 *movie_read(OskFile *f, u32 max, u32 *size, u32 *fetched) {
+static u8 *movie_read(OskFile *f, u32 max, u32 *size, u32 *fetched, int *pak_linear) {
     const s64 len = osk_file_size(f);
+    *pak_linear = 0;
     if (len < 128 || len > max) return NULL;
     u8 *in = malloc((size_t)len), *pak;
+    /* The compressed file is small, but when the heap is fragmented enough to
+     * refuse even that, use linear memory for the short-lived read buffer. */
+#ifdef OSK_CTR
+    int in_linear = 0;
+    if (!in) { in = linearAlloc((size_t)len); in_linear = in != NULL; }
+#endif
     if (!in) return NULL;
     for (u32 at = 0; at < (u32)len;) {
         const u32 n = (u32)len - at < 64u << 10 ? (u32)len - at : 64u << 10;
-        if (osk_file_read_at(f, at, in + at, n) != (s64)n) { free(in); return NULL; }
+        if (osk_file_read_at(f, at, in + at, n) != (s64)n) {
+#ifdef OSK_CTR
+            if (in_linear) linearFree(in); else
+#endif
+            free(in);
+            return NULL;
+        }
         at += n;
     }
     *fetched = *size = (u32)len;
     const OskOswzHeader *h = (const OskOswzHeader *)(const void *)in;
-    if (h->magic != OSK_OSWZ_MAGIC) return in;
+    if (h->magic != OSK_OSWZ_MAGIC) {
+#ifdef OSK_CTR
+        if (in_linear) {
+            u8 *copy = malloc((size_t)len);
+            if (copy) memcpy(copy, in, (size_t)len);
+            linearFree(in);
+            return copy;
+        }
+#endif
+        return in;
+    }
     const int sound = h->raw_size >= 128 && h->raw_size <= max && h->packed_size == *size - sizeof *h;
     *size = h->raw_size;
+#ifdef OSK_CTR
+    pak = NULL;
+    if (sound && s_swf_scratch && *size <= SWF_SCRATCH_BYTES &&
+        !atomic_exchange(&s_swf_scratch_busy, 1)) {
+        pak = s_swf_scratch;
+        *pak_linear = 2;
+    }
+    if (!pak) pak = sound ? malloc(*size) : NULL;
+    if (!pak && sound) {
+        pak = linearAlloc(*size);
+        *pak_linear = pak != NULL;
+    }
+#else
     pak = sound ? malloc(*size) : NULL;
+#endif
     if (pak && !osk_lz4_unpack(in + sizeof *h, h->packed_size, pak, *size)) {
+#ifdef OSK_CTR
+        if (*pak_linear) release_pak(pak, *pak_linear); else
+#endif
         free(pak);
         pak = NULL;
+        *pak_linear = 0;
     }
+#ifdef OSK_CTR
+    if (in_linear) linearFree(in); else
+#endif
     free(in);
     return pak;
 }
 static int reader(void *arg) {
     Movie *m = arg;
-    m->pak = movie_read(&m->f, 24u << 20, &m->size, &m->fetched);
+    m->pak_linear = 0;
+    m->pak = movie_read(&m->f, 24u << 20, &m->size, &m->fetched, &m->pak_linear);
     atomic_store(&m->read, m->pak ? 1 : -1);
     return 0;
 }
@@ -158,12 +231,29 @@ static void close_movie(void) {
         swf_close(W.p);
     }
     for (u32 i = 0; i < M.nimg; i++) L.host.image_free(M.img[i]);
+#ifdef OSK_CTR
+    release_pak(M.pak, M.pak_linear);
+#else
     free(M.pak);
+#endif
     M.pak = NULL;
+    M.pak_linear = 0;
     M.nimg = M.nkey_up = 0;
     M.cur = -1;
     memset(&W, 0, sizeof W);
 }
+
+#ifdef OSK_CTR
+void osk_ui_swf_shutdown(void) {
+    close_movie();
+    osk_ui_titles(0);
+    if (s_swf_scratch && !atomic_load(&s_swf_scratch_busy)) {
+        linearFree(s_swf_scratch);
+        s_swf_scratch = NULL;
+    }
+    L.ready = 0;
+}
+#endif
 
 static SwfVal request(void *user, SwfPlayer *p, const char *name, int argc, const SwfVal *argv) {
     (void)user;
@@ -193,7 +283,7 @@ static int start(int m) {
 }
 
 /* A movie's pictures go to the GPU; what is left of the file (its tables and scripts) stays. 0 = the file is no good. */
-static int pictures(u8 **pak, u32 size, int *img, u32 *nimg) {
+static int pictures(u8 **pak, u32 size, int *img, u32 *nimg, int *pak_linear) {
     const u32 *h = (const u32 *)(const void *)*pak;
     if (h[0] != 0x4657534Fu || h[19] != size || h[20] < 128 || h[20] > size || h[13] > MAX_IMAGES || h[14] + h[13] * 16u > h[20]) return 0;
     for (u32 i = 0; i < h[13]; i++) {
@@ -205,6 +295,30 @@ static int pictures(u8 **pak, u32 size, int *img, u32 *nimg) {
         if (id <= 0) return 0;
         img[(*nimg)++] = id;
     }
+#ifdef OSK_CTR
+    if (pak_linear && *pak_linear) {
+        /* realloc() cannot take a linearAlloc/scratch pointer: compact into the heap. */
+        const u32 kept = h[20];
+        const int source = *pak_linear;
+        u8 *code = malloc(kept);
+        int kind = 0;
+        if (!code) {
+            code = linearAlloc(kept); /* last resort: keep the compact image in linear memory */
+            kind = code ? 1 : 0;
+        }
+        if (!code) {
+            release_pak(*pak, source);
+            *pak = NULL;
+            *pak_linear = 0;
+            return 0;
+        }
+        memcpy(code, *pak, kept);
+        release_pak(*pak, source);
+        *pak = code;
+        *pak_linear = kind;
+        return 1;
+    }
+#endif
     u8 *code = realloc(*pak, h[20]);
     if (code) *pak = code;
     return 1;
@@ -214,16 +328,20 @@ int ui_swf_side_open(SwfSide *s, const char *name, SwfExt ext) {
     u32 size, fetched;
     memset(s, 0, sizeof *s);
     if (!L.host.image || !movie_open(&f, L.root, name)) return 0;
-    s->pak = movie_read(&f, 4u << 20, &size, &fetched);
+    s->pak = movie_read(&f, 4u << 20, &size, &fetched, &s->pak_linear);
     osk_file_close(&f);
-    if (s->pak && pictures(&s->pak, size, s->img, &s->nimg)) s->p = swf_open(s->pak, size, ext, NULL);
+    if (s->pak && pictures(&s->pak, size, s->img, &s->nimg, &s->pak_linear)) s->p = swf_open(s->pak, size, ext, NULL);
     if (!s->p) ui_swf_side_close(s);
     return s->p != NULL;
 }
 void ui_swf_side_close(SwfSide *s) {
     if (s->p) swf_close(s->p);
     for (u32 i = 0; i < s->nimg; i++) L.host.image_free(s->img[i]);
+#ifdef OSK_CTR
+    release_pak(s->pak, s->pak_linear);
+#else
     free(s->pak);
+#endif
     memset(s, 0, sizeof *s);
 }
 
@@ -236,7 +354,7 @@ static int load(void) {
     }
     if (!M.pak) return -1;
     u64 t1 = osk_time_us();
-    if (!pictures(&M.pak, M.size, M.img, &M.nimg)) return -1;
+    if (!pictures(&M.pak, M.size, M.img, &M.nimg, &M.pak_linear)) return -1;
     const u32 kept = ((const u32 *)(const void *)M.pak)[20];
     u64 t2 = osk_time_us();
     W.menu = k_menus[M.cur].menu;

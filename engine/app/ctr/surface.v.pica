@@ -1,0 +1,16 @@
+; DPH uses (x,y,z,1) without assembling a temporary position.
+; All input UVs already use the bottom-origin PICA convention.
+.fvec projection[4]
+.fvec colorScale
+.out outpos position
+.out outclr color
+.out outuv texcoord0
+.proc main
+    dph outpos.x, v0, projection[0]
+    dph outpos.y, v0, projection[1]
+    dph outpos.z, v0, projection[2]
+    dph outpos.w, v0, projection[3]
+    mul outclr, colorScale, v1
+    mov outuv, v2
+    end
+.end

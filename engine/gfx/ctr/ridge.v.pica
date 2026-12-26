@@ -1,0 +1,24 @@
+.fvec projection[4]
+.fvec viewer
+.constf unit(0.0, 1.0, 0.0, 0.0)
+.out outpos position
+.out outclr color
+.out mapuv texcoord0
+.proc main
+    mov r0.xyz, v0
+    mov r0.w, unit.yyyy
+    dp4 outpos.x, projection[0], r0
+    dp4 outpos.y, projection[1], r0
+    dp4 outpos.z, projection[2], r0
+    dp4 outpos.w, projection[3], r0
+    mov mapuv.xy, v1.xy
+    add r1.xyz, -viewer, r0
+    mul r1.xyz, viewer.wwww, r1
+    dp3 r2.x, r1, r1
+    add r2.x, unit.yyyy, r2.xxxx
+    rcp r2.x, r2.xxxx
+    mov r3.xyz, unit.yyyy
+    mov r3.w, r2.xxxx
+    mov outclr, r3
+    end
+.end

@@ -1,0 +1,27 @@
+--- resource.c
++++ resource.ctr.c
+@@ -1666,5 +1666,7 @@
+         const u64 keys[RES_MAT_DEPS] = {mats[i].diffuse_key, mats[i].normal_key, mats[i].glow_key, slot3, slot4};
+         for (u32 k = 0; k < RES_MAT_DEPS; k++)
+-            m->deps[i * RES_MAT_DEPS + k] = keys[k] ? osk_res_texture_acquire(keys[k], s->priority) : 0;
++            /* PICA resolves OSKM materials from maps58, not the Vita texture pool.
++             * Preserve the metadata slots for create_with_deps. */
++            m->deps[i * RES_MAT_DEPS + k] = ((void)keys, 0);
+         const u32 pal = m->deps[i * RES_MAT_DEPS + 3];
+         if (pal && (mats[i].flags & (OSK_MAT_PALETTE_COLOR | OSK_MAT_PALETTE_ALPHA))) {
+@@ -1828,5 +1830,5 @@
+         for (u32 l = 0; l < 5; l++) {
+-            u64 k = h->quad[q].layer_keys[l];
+-            m->deps[q * 5 + l] = k ? osk_res_texture_acquire(k, s->priority) : 0;
++            /* LAND uses baked tiles or lookup_map at draw time. */
++            m->deps[q * 5 + l] = 0;
+         }
+     return 1;
+@@ -2320,5 +2322,6 @@
+     void *cookie = NULL;
+-    void *dst = gpu_alloc(OSK_RES_MESH, size, &cookie);
++    extern void *ctr95_generated_mesh(u32, void **);
++    void *dst = ctr95_generated_mesh(size, &cookie);
+     if (!dst) return 0;
+     memcpy(dst, payload, size);
+     u32 idx = R.free_head;

@@ -210,7 +210,10 @@ static void refresh_ring(void) {
         swf_push(W.p, list, swfm_str(sname));
         swf_push(W.p, list, swf_num(s ? 100.0 * (double)osk_skills_progress(s, k) : 0));
         swf_push(W.p, list, swfm_str(v > b ? "#189515" : v < b ? "#FF0000" : "#FFFFFF"));
+#ifndef OSK_CTR
+        /* The LE statsmenu used by the CTR pack reads four fields per skill. */
         swf_push(W.p, list, swf_num(s ? s->legendary[k] : 0));
+#endif
     }
     swf_set(W.p, swf_path(W.p, "_global.StatsMenu"), "SkillStatsA", list);
     swf_delegate(W.p, "UpdateSkillList", 0, NULL);

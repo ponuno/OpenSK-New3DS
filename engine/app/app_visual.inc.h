@@ -45,6 +45,18 @@ static int visual_middle(u32 ref, f32 at[3]) {
 }
 /* Where it hangs this frame. 0 = its body is not here. */
 static int visual_place(const Visual *v, f32 m[12]) {
+    if (v->rec->flags & OSK_RFCT_F_ATTACH_TO_CAMERA) {
+        const OskFrameView *eye = &A.frame.view;
+        const int rotate = v->rec->flags & OSK_RFCT_F_INHERIT_ROTATION;
+        /* NIF local axes: right, forward, up. Store as world matrix columns. */
+        for (int k = 0; k < 3; k++) {
+            m[4*k] = rotate ? eye->view[k] : k == 0;
+            m[4*k+1] = rotate ? -eye->view[8+k] : k == 1;
+            m[4*k+2] = rotate ? eye->view[4+k] : k == 2;
+            m[4*k+3] = eye->cam_pos[k];
+        }
+        return 1;
+    }
     int there = v->ref == 0x14u ? osk_body_node_xform(v->node, m) : osk_actors_node_xform(v->ref, v->node, m) || osk_actors_node_xform(v->ref, 0, m);
     if (!there) {
         f32 p[3];
@@ -76,10 +88,13 @@ static void visual_want(u32 ref, u32 rfct, u32 target, f32 left) {
         return;
     }
     const OskRecRfct *r = slot ? osk_rec_rfct(rfct) : NULL;
-    if (!r || r->flags & OSK_RFCT_F_ATTACH_TO_CAMERA) return;
+    if (!r) return;
+    const int camera = r->flags & OSK_RFCT_F_ATTACH_TO_CAMERA;
+    if (camera && ref != 0x14u) return;
     const u64 model = visual_model(r->art);
     const u32 node = model ? osk_body_clips_node(model) : 0;
-    const int draws = node != OSK_BODYFX_NODE_NONE && osk_art_has(model);
+    const int draws = camera ? osk_particles_fx_has(model) : node != OSK_BODYFX_NODE_NONE && osk_art_has(model);
+    if (camera && !draws) return;
     if (!draws && !r->shader) return;
     memset(slot, 0, sizeof *slot);
     slot->ref = ref, slot->rfct = rfct, slot->target = target, slot->rec = r, slot->left = left, slot->asked = 1;
