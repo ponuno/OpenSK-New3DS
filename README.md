@@ -132,6 +132,15 @@ The **top screen** shows the game world. The **lower touchscreen** is used for t
 > [!WARNING]
 > Never replace only part of `OpenSK`. If `OpenSK.sha256` changed, use the complete set from one conversion.
 
+
+
+## Support
+
+If you enjoy OpenSK, you can support development on Boosty. Thank you!
+
+[![Support ponuno on Boosty](https://img.shields.io/badge/Support_ponuno-Boosty-F15F2C?style=for-the-badge)](https://boosty.to/ponuno/donate)
+
+
 ## Troubleshooting
 
 | Problem | What to check |
@@ -212,8 +221,3 @@ OpenSK is distributed under the **MIT License**. See [LICENSE](LICENSE). Third-p
 
 This unofficial fan project is not affiliated with or endorsed by Bethesda Softworks or ZeniMax Media. The Elder Scrolls V: Skyrim and related trademarks belong to their respective owners. **Do not redistribute converted game packs:** they contain assets from the original game.
 
-## Support
-
-If you enjoy OpenSK, you can support development on Boosty. Thank you!
-
-[![Support ponuno on Boosty](https://img.shields.io/badge/Support_ponuno-Boosty-F15F2C?style=for-the-badge)](https://boosty.to/ponuno/donate)
