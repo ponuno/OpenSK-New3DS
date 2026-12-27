@@ -136,7 +136,7 @@ The **top screen** shows the game world. The **lower touchscreen** is used for t
 
 ## Support
 
-If you enjoy OpenSK, you can support development on Boosty. Thank you!
+If you enjoy OpenSK for new 3DS, you can support development on Boosty. Thank you!
 
 [![Support ponuno on Boosty](https://img.shields.io/badge/Support_ponuno-Boosty-F15F2C?style=for-the-badge)](https://boosty.to/ponuno/donate)
 
