@@ -6,10 +6,12 @@
 
 [Installation](#installation) · [Controls](#controls) · [Updating](#updating) · [Troubleshooting](#troubleshooting) · [Support](#support)
 
-OpenSK is an independent, open-source engine for The Elder Scrolls V: Skyrim (2011). This port is based on OpenSK-Vita **v1.1.3** and uses game data from your own copy of the game.
+OpenSK is an independent, open-source engine for The Elder Scrolls V: Skyrim (2011). This port is based on OpenSK-Vita and uses game data from your own copy of the game.
 
 > [!IMPORTANT]
 > **Game files are not included.** You need your own legally obtained copy of Skyrim for Windows. A PC converter prepares the data for your SD card. Once setup is complete, you can play without a PC.
+> [!WARNING]
+> **Gameplay bugs:** Gameplay logic comes from the shared OpenSK-Vita engine and is not changed by this port. If a gameplay/engine bug also occurs on Vita, please report it to the original project instead. Report only performance, UI, saving, graphics and gameplay issues confirmed to exist only in the New 3DS version. Include steps to reproduce, and for performance issues also name the scene and measured FPS.
 
 ## What you need
 
@@ -140,7 +142,7 @@ The **top screen** shows the game world. The **lower touchscreen** is used for t
 | Data fails to load | Check that the contents of `OpenSK` are directly inside `sdmc:/3ds/OpenSK/`, not in a nested folder. Verify the files against `OpenSK.sha256`. |
 | No sound or speech | Check volume and audio settings. Voice dialogue requires a voice archive in the source Skyrim copy and a selected voice language during conversion. |
 | Converter stops or reports errors | Check free disk space, Latin paths, and the presence of `Skyrim.esm` + `Update.esm`. Open `conversion.log` in the output folder for the failed step. |
-| Low FPS in a city or on the cart | Try the `Performance` profile, turn off Wide Mode, or reduce effects in settings. Performance depends on the scene and console revision. |
+| Low FPS in a city or on the cart | Try the `Performance` profile. Performance depends on the scene |
 | A save will not load | Do not mix data from different versions. Restore `saves/` from a backup and check free space on the SD card. |
 | 3DS Recorder stops when OpenSK starts | In Luma3DS, enable **Enable loading external FIRMs and modules** and **Enable game patching**. In Recorder, enable [Launch On Startup](https://github.com/BolgarMaxym97/3ds-recorder/blob/main/docs/guide.md#launch-on-startup), restart the console, then press **R + SELECT** inside OpenSK. Tested on New 3DS XL with Recorder 2.3.0. |
 
@@ -199,7 +201,7 @@ Many tests run on a PC with synthetic data. Real-archive scenarios require envir
 
 ## Credits
 
-- **[OpenSK-Vita](https://github.com/j-w-i/OpenSK-Vita)** — shared engine and converter, base version 1.1.3.
+- **[OpenSK-Vita](https://github.com/j-w-i/OpenSK-Vita)** — shared engine and converter.
 - **saliam** — “Skyrim logo” model for the 3D HOME Menu banner (CC BY 4.0).
 - **devkitPro, libctru, Citro3D, and [OpenDSP](https://github.com/Cellenseres/OpenDSP)** — 3DS development tools, graphics, and audio.
 - **meshoptimizer and FFmpeg** — geometry processing and media handling.
