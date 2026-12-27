@@ -1,6 +1,8 @@
 """Assemble the portable Windows release, never copying converted game files."""
 import hashlib
 import shutil
+import subprocess
+import tempfile
 import sys
 import zipfile
 from pathlib import Path
@@ -19,7 +21,7 @@ for src in (*(Path(__file__).with_name(n) for n in ("options95.py","cache95.py",
             Path(__file__).with_name("world95.py"),Path(__file__).with_name("skin95.py"),
             Path(__file__).with_name("fx95.py"),
             root/"tools/oskc/skyline.py",root/"tools/oskc/ridges.py",
-            *(ctr/n for n in ("pack93.py","title93.py","title_dragon93.py","index58.py","hud95.py",
+            *(ctr/n for n in ("pack93.py","title93.py","title_dragon93.py","index58.py","maps110.py","hud95.py",
                               "magic88.py","panels88.py","radar88.py"))):
     shutil.copyfile(src,scripts/src.name)
 for src in [*(root/"tools/oskc/lists").glob("*.txt"),
@@ -39,6 +41,20 @@ shutil.copyfile(Path(__file__).with_name("Portable.txt"),dest/"README.txt")
 shutil.copyfile(root/"third_party/meshoptimizer/LICENSE.md",dest/"licenses/meshoptimizer.md")
 if "--prepare" in sys.argv:
     sys.exit(0)
+# Install stable-ABI wheels for the embedded interpreter, not the build host.
+site = dest/"python/Lib/site-packages"
+with tempfile.TemporaryDirectory() as tmp:
+    subprocess.run([sys.executable, "-m", "pip", "install", "--target", tmp,
+                    "--disable-pip-version-check", "--no-compile", "--only-binary=:all:",
+                    "--platform", "win_amd64", "--implementation", "cp", "--python-version", "3.14",
+                    "etcpak==0.9.15", "texture2ddecoder==1.0.6", "archspec==0.2.9"], check=True)
+    for package in ("etcpak", "texture2ddecoder", "archspec"):
+        shutil.copytree(Path(tmp)/package, site/package, dirs_exist_ok=True)
+        info, = Path(tmp).glob(package+"-*.dist-info")
+        for license_file in info.glob("LICENSE*"):
+            shutil.copyfile(license_file, dest/"licenses"/(package+"-"+license_file.name+".txt"))
+subprocess.run([dest/"python/python.exe", "-I", "-B", "-c",
+                "import maps110; maps110.encode(maps110.np.zeros((8,8),'uint16'), True)"], check=True)
 if (dest/"bin/ffmpeg.exe").exists() and not (dest/"licenses/ffmpeg.txt").is_file():
     sys.exit("Include the FFmpeg license and build/source information in licenses/ffmpeg.txt")
 for n in ("bin/osk-tex.exe","bin/osk-audio.exe","OpenSK.exe","python/python.exe","bin/osk-maps.exe","bin/osk-light95.exe","bin/osk-ctr.exe","bin/osk-hud.exe","bin/osk-world.exe",

@@ -71,6 +71,7 @@ static OskInput pad56(u32 held,u32 down,circlePosition move,circlePosition look)
 #include "saves93.h"
 static void ctr93_sync_settings(void);
 #include "movie84.h"
+#include "title123.h"
 #include "dialogue93.h"
 #include "frontend93.h"
 static bool ctr93_persist_cfg;
@@ -95,6 +96,7 @@ static void ctr93_sync_settings(void) {
     saves93.settings_dirty=1;
 }
 #include "combat93.h"
+#include "hooks_test93.h"
 #include "requests_test93.h"
 #include "requests_extra_test93.h"
 #include "ui/ui_loading.h"
@@ -198,14 +200,35 @@ static bool preload96(const OskAppFrame *f) {
     unsigned ms=(unsigned)((svcGetSystemTick()-warm96.start)*1000/SYSCLOCK_ARM11);
     /* The opening ride must not start a fast frame loop while its actors are
        still absent: fixed-step simulation would outrun the real-time streamer. */
-    bool actors_ready=!intro_preload96 || dyn_skin_count;
+    bool actors_ready=f->interior || !intro_preload96 || dyn_skin_count;
+    const OskWorldStats *ws=osk_world_stats();
     bool stable=stats.parts && actors_ready && stats.parts==warm96.parts &&
         dyn_skin_count==warm96.skins && !reads && !r->in_flight;
+    if (f->interior) {
+        /* Background requests elsewhere in the dungeon need not hold up
+           arrival. Require two quiet passes with nearby shells and visible
+           indexed surfaces ready. Don't let a single slow SD pass end it. */
+        stable=stats.parts && stats.parts==warm96.parts && !ws->room_waiting &&
+               !stats.unloaded && !reads && !ws->draws_overflow;
+        if (warm96.passes==1)
+            OSK_LOGI("CTR117 first %08lx missing structure %u maps %u queued %u flight %u",
+                     (unsigned long)f->location_form,(unsigned)ws->room_waiting,stats.unloaded,
+                     (unsigned)r->pending,(unsigned)r->in_flight);
+    }
     warm96.stable=stable?warm96.stable+1:0;
     warm96.parts=stats.parts;
     warm96.skins=dyn_skin_count;
     bool ready=warm96.stable>=2 && (!r->pending || (r->budget_stalls && warm96.stable>=5));
-    if (!ready && ms<5000 && warm96.passes<120) return false;
+    if (f->interior) {
+        ready=warm96.stable>=2 && (!ws->refs_pending || warm96.stable>=6);
+        if (!ready && ms<12000 && warm96.passes<180) {
+            if (!stats.unloaded && !ws->room_waiting) warm_room_maps117(2);
+            return false;
+        }
+        OSK_LOGI("CTR117 arrival %08lx %s passes %u missing structure %u maps %u pending %u overflow %u",
+                 (unsigned long)f->location_form,ready?"ready":"limit",warm96.passes,
+                 (unsigned)ws->room_waiting,stats.unloaded,(unsigned)ws->refs_pending,(unsigned)ws->draws_overflow);
+    } else if (!ready && ms<5000 && warm96.passes<120) return false;
     OSK_LOGI("CTR96 preload %s %u ms passes %u land %u parts %u skins %u uploads %u pending %u flight %u free %u KiB",
              ready?"settled":"limit",ms,warm96.passes,land,stats.parts,dyn_skin_count,uploads-warm96.uploads0,
              (unsigned)r->pending,(unsigned)r->in_flight,(unsigned)linearSpaceFree()/1024);
@@ -228,8 +251,24 @@ static bool play_tick(OskInput input) {
     osk_prof_frame_end();
     if (!scene) return false;
     bool drawn=scene->transition==OSK_APP_TRANSITION_NONE && !osk_app_ground_pending();
+    /* A script or fast travel can move the player within the same large
+       interior without going through the load-door state machine. */
+    static float previous117[3];
+    static u32 room117;
+    bool jump117=false;
+    if (drawn && scene->interior && room117 && room117==scene->location_form) {
+        float distance2=0;
+        for (int k=0;k<3;k++) {
+            float delta=scene->player_pos[k]-previous117[k];
+            distance2+=delta*delta;
+        }
+        jump117=distance2>2048.f*2048.f;
+        if (jump117) OSK_LOGI("CTR117 interior jump %08lx",(unsigned long)room117);
+    }
+    room117=drawn && scene->interior ? scene->location_form : 0;
+    if (room117) memcpy(previous117,scene->player_pos,sizeof previous117);
     if (!drawn) memset(&warm96,0,sizeof warm96);
-    else if (loading93 || !screen.submitted || warm96.passes) drawn=preload96(scene);
+    else if (loading93 || !screen.submitted || warm96.passes || jump117) drawn=preload96(scene);
     loading_frame93(input,!drawn);
     u64 draw=svcGetSystemTick(),render=draw;
     if (drawn) {
@@ -458,7 +497,6 @@ static bool talk_probe93(void) {
     return false;
 }
 #include "chargen93.h"
-#include "hooks_test93.h"
 #include "intro95_ctr.h"
 #include "skills95_probe.h"
 /* ExitOnly: render two known directions over the real Riverwood bottom HUD.
@@ -485,6 +523,7 @@ static bool radar_probe109(void) {
     return ok;
 }
 static bool helgen_probe95,cart_probe96;
+static bool dungeon117;
 #include "csnd96.h"
 static bool solitude96,city_sound96,city_cold96,city_walk96;
 static float walk_turn96,walk_x96,walk_y96;
@@ -592,7 +631,8 @@ static void play56(bool replay,bool exit_only,bool intro95) {
     struct stat cfg_st,oss_st;
     const bool cfg_ok=!replay && stat(FE93_CFG_PATH,&cfg_st)==0;
     const bool oss_ok=!helgen_probe95 && !replay && stat("sdmc:/3ds/OpenSK/saves/settings.oss",&oss_st)==0;
-    saves93_init(helgen_probe95?"sdmc:/3ds/OpenSK/intro95-saves/":
+    saves93_init(dungeon117?"sdmc:/3ds/OpenSK/dungeon117-probe/":
+                 helgen_probe95?"sdmc:/3ds/OpenSK/intro95-saves/":
                  fe93_continue_probe?FE93_PROBE_DIR:replay?"sdmc:/3ds/OpenSK/test93-saves/":NULL);
     saves93_set_played(1);
     /* Older settings.oss has a zero default. The native switch owns migration. */
@@ -606,11 +646,17 @@ static void play56(bool replay,bool exit_only,bool intro95) {
         fe93_apply_runtime();
         if (!replay) saves93.settings_dirty=1;
     }
-    if ((!replay || fe93_continue_probe) && fe93_action()==FE93_ACT_CONTINUE &&
+    if ((dungeon117 || ((!replay || fe93_continue_probe) && fe93_action()==FE93_ACT_CONTINUE)) &&
         !saves93_continue()) goto finish93;
     osk_ui_box_enable(!replay);
     osk_ui_help_enable(!replay);
+    /* Automated routes cannot answer a modal. The isolated exit probe
+       exercises the same interactive lock path as normal gameplay. */
+    const bool lock_probe125=exit_only && !level_probe95 && !dialogue_probe93 && !fe93_continue_probe;
+    osk_app_lock_ui(!replay || lock_probe125);
+    OSK_LOGI("CTR125 interactive locks %d",!replay || lock_probe125);
     if (intro95 && !intro95_begin()) { report("MQ101 failed"); goto finish93; }
+    title123_start(intro95 && !gpu_probe107);
     loadplates88();
     if (city_sound96 && !cs96_prepare()) { report("CSND setup failed"); goto finish93; }
     bool captured_sub96=false;
@@ -797,6 +843,7 @@ static void play56(bool replay,bool exit_only,bool intro95) {
             if (cart95>=720 && cart95<750) input.rx=cart95<735?.65f:-.65f;
         }
         trace_seat96=cart_probe96 && (cart95==59 || cart95==359);
+        if (dungeon117) input=(OskInput){.rx=frames>=90 && frames<175 ? .8f : 0.f};
         const bool display_probe106=exit_only && !level_probe95 && !dialogue_probe93 && !fe93_continue_probe;
         if (display_probe106) {
             adaptive93=false;
@@ -829,6 +876,27 @@ static void play56(bool replay,bool exit_only,bool intro95) {
         }
         osk_ui_map_update(scene->player_pos,scene->location_form,scene->interior);
         frames++;
+        if (cart_probe96 && (frames==4 || frames==45 || frames==180)) {
+            char path[48];
+            snprintf(path,sizeof path,"sdmc:/title123-%u.bgr",frames);
+            if (!land_capture(path)) break;
+        }
+        if (dungeon117) {
+            if (frames==48 || frames==89 || frames==180 || frames==240) {
+                unsigned expected=frames==240?0x371de:0x5de24;
+                if (!scene->interior || scene->location_form!=expected || !screen.last_parts) break;
+                char path[48];
+                snprintf(path,sizeof path,"sdmc:/room117-%u.bgr",frames);
+                if (!land_capture(path)) break;
+                OSK_LOGI("CTR117 probe %u cell %08x parts %u waiting %u ahead %u budget %u maps %u",
+                         frames,expected,screen.last_parts,(unsigned)osk_world_stats()->room_waiting,
+                         indoor_ahead117,indoor_budget117,indoor_maps117);
+                if (frames==48) osk_app_teleport((float[]){-4538.7f,-19930.6f,-3284.2f},-.0684f);
+                if (frames==180 && osk_app_travel(0,0x371de,(float[]){-7329.4f,978.9f,573.1f},1.571f)!=OSK_OK) break;
+                if (frames==240) { stage=15; break; }
+            }
+            continue;
+        }
         if (helgen_probe95) {
             float pos[3];
             extern const f32 *ctr_child_world108;
@@ -929,6 +997,7 @@ static void play56(bool replay,bool exit_only,bool intro95) {
         }
         if (exit_only && frames==12) {
             if (display_probe106 && !radar_probe109()) break;
+            if (lock_probe125 && !requests93_test_lock(true)) break;
             /* A continued slot can be in combat. Use the clean Riverwood
                start for the tests that require idle actors and rest. */
             if (dialogue_probe93) {
@@ -951,6 +1020,8 @@ static void play56(bool replay,bool exit_only,bool intro95) {
                 if (!quick_probe93()) break;
                 if (osk_app_chargen_available() && !cg95_probe()) break;
             }
+            /* Model HOME -> Close: no ONRESTORE before teardown. */
+            if (display_probe106) home93_event(APTHOOK_ONSUSPEND,NULL);
             OSK_LOGI("CTR93 exit probe ready");
             break;
         }
@@ -1234,7 +1305,7 @@ static void play56(bool replay,bool exit_only,bool intro95) {
             if (!requests93_test_book()) break;
             stage=16;t=0;
         } else if (stage==16 && t==1) {
-            if (!requests93_test_lock()) break;
+            if (!requests93_test_lock(false)) break;
             stage=17;t=0;
         } else if (stage==17 && t==1) {
             if (!requests93_test_craft()) break;
@@ -1249,6 +1320,11 @@ static void play56(bool replay,bool exit_only,bool intro95) {
         }
     }
 finish93:
+    /* No restore will wake a suspended mixer. APT's ONEXIT normally
+       arrives only after we have already joined the audio thread. */
+    if (home115_suspended) ctr_audio_power(APTHOOK_ONEXIT);
+    OSK_LOGI("CTR115 exit suspended %d active %d GPU %d closing %d",
+             home115_suspended,aptIsActive(),gspHasGpuRight(),aptShouldClose());
     if (city_sound96) cs96_close();
     OSK_LOGI("CTR93 exit begin");
     OSK_LOGI("CTR96 general subtitles lines %u draws %u",sub96_lines,sub96_draws);
@@ -1272,15 +1348,25 @@ finish93:
     OSK_LOGI("CTR96 GPU skin vertices %u command peak %.3f",skin_gpu_vertices,skin_cmd_peak);
     OSK_LOGI("CTR108 short binds %u skipped state %u texture %u",short_binds108,skipped_state108,skipped_tex108);
     OSK_LOGI("CTR96 skin attributes recovered %u",skin_copied96);
+    OSK_LOGI("CTR122 bone hits %u trigger hits %u misses %u",reused119,range_hits122,range_misses122);
+    OSK_LOGI("CTR122 late %u avg wait %.3f ms probes %u unflushed vertices %u sorted %u resident checks %u door queries %u rows %u",
+             late118,late118?1000.0*wait118/SYSCLOCK_ARM11/late118:0.,probes119,saved119,sorted120,inspected121,queries122,visited122);
+    OSK_LOGI("CTR117 interior skips parts %u vertices %u indices %u missing surfaces %u waiting %u",
+             indoor_parts117,indoor_vertices117,indoor_indices117,indoor_maps117,indoor_wait117);
+    OSK_LOGI("CTR114 backface batches %u reduced skin parts %u vertices saved %u",
+             work109.culled_batches,reduced114,verticesSaved114);
     OSK_LOGI("CTR93 actor colors FaceGen %u skin %u hair %u",dyn_face_draws,dyn_skin_tints,dyn_hair_draws);
-    /* Fence the last draw, without submitting another UI pass on exit. */
+    /* On HOME -> Close the suspend hooks have already drained the queue.
+       Never begin or submit a frame after handing the GPU to the menu. */
+    bool fence115=!home115_suspended && gspHasGpuRight();
+    OSK_LOGI("CTR115 exit frame fence %d",fence115);
     acquired=false;
-    acquire_frame();
+    if (fence115) acquire_frame();
     close84();
     osk_ui_swf_shutdown();
     for (int i=1;i<PAGES84;i++) free84(i);
     if (stream84) { linearFree(stream84); stream84=NULL; }
-    C3D_FrameEnd(GX_CMDLIST_FLUSH);
+    if (fence115) C3D_FrameEnd(GX_CMDLIST_FLUSH);
     acquired=false;
     OSK_LOGI("CTR93 exit saves and UI released");
     osk_log_flush();

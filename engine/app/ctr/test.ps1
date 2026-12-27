@@ -1,4 +1,4 @@
-param([switch]$Play,[switch]$Early,[switch]$Baseline,[switch]$Frontend,[switch]$ExitOnly,[switch]$ContinueProbe,[switch]$Dialogue,[switch]$Editor,[ValidateSet('Gpu109','Gpu107','Helgen','Skills','Cart','CartDSP','CartCSND','Solitude','SolitudeCSND','SolitudeCold','Walk','WalkForward','WalkCPU','WalkMaestro')]$World95)
+param([switch]$Play,[switch]$Early,[switch]$Baseline,[switch]$Frontend,[switch]$ExitOnly,[switch]$ContinueProbe,[switch]$Dialogue,[switch]$Editor,[ValidateSet('Gpu109','Gpu107','Helgen','Dungeon','Skills','Cart','CartDSP','CartCSND','Solitude','SolitudeCSND','SolitudeCold','Walk','WalkForward','WalkCPU','WalkMaestro')]$World95)
 $tune109=$World95 -eq 'Gpu109'
 if ($tune109) { $World95='Gpu107' }
 $unlocked=$World95 -in 'WalkCPU','WalkMaestro'
@@ -69,6 +69,12 @@ try {
     }
     Set-Content $mode $(if ($World95 -eq 'Walk') {'W'} elseif ($cityCold) {'Z'} elseif ($citySound) {'s'} elseif ($World95 -eq 'Solitude') {'S'} elseif ($csndProbe) {'N'} elseif ($dspProbe) {'j'} elseif ($World95 -eq 'Helgen') {'H'} elseif ($World95 -eq 'Cart') {'J'} elseif ($World95) {'K'} elseif ($Editor) {'P'} elseif ($Dialogue) {'D'} elseif ($ContinueProbe) {'C'} elseif ($ExitOnly) {'X'} elseif ($Frontend) {'F'} elseif ($Play -and $Baseline) {'B'} elseif ($Play -and $Early) {'E'} elseif ($Play) {'R'} else {'T'}) -Encoding ascii
     if ($walkForward) {Set-Content $mode 'w' -Encoding ascii}
+    if ($World95 -eq 'Dungeon') {
+        if (!$env:CTR_KEEP_SAVE) {throw 'Set CTR_KEEP_SAVE to an arrival save inside Helgen Keep'}
+        $keep117=New-Item -ItemType Directory -Path "$original\dungeon117-probe"
+        [IO.File]::Copy((Resolve-Path $env:CTR_KEEP_SAVE).Path,"$keep117\autosave3.oss",$false)
+        Set-Content $mode 'I' -Encoding ascii
+    }
     if ($World95 -eq 'Gpu107') {Set-Content $mode 'G' -Encoding ascii}
     if ($tune109) {
         $pack109="$env:APPDATA\Azahar\sdmc\land109.etc"
@@ -84,9 +90,9 @@ try {
         $copied110=$true
     }
     if ($env:CTR_OPT111) {
-        if ($env:CTR_OPT111 -cnotmatch '^(OFF|A|[VZHPNSI]{1,7})$' -or $World95 -eq 'Gpu107' -or
+        if ($env:CTR_OPT111 -cnotmatch '^(OFF|A|[VZHPNSICBTKRMQ]{1,14})$' -or $World95 -eq 'Gpu107' -or
             ($env:CTR_OPT111 -eq 'A' -and $World95 -ne 'Cart')) {
-            throw 'CTR_OPT111: use OFF or a combination of VZHPNSI for gameplay'
+            throw 'CTR_OPT111: use OFF or a combination of VZHPNSICBTKRMQ for gameplay'
         }
         $cfg111="$env:APPDATA\Azahar\sdmc\OpenSK111.cfg"
         $stream111=[IO.File]::Open($cfg111,[IO.FileMode]::CreateNew)
@@ -149,6 +155,16 @@ try {
                 throw 'CTR111 missing telemetry'
             }
             $jobs111=$Matches.Clone()
+            if ($env:CTR_OPT111 -match '[TKRMQ]') {
+                $flags122=foreach ($flag in 'T','K','R','M','Q') {[int]$env:CTR_OPT111.Contains($flag)}
+                $line122='CTR122 overlap {0} attributes {1} radix {2} residency {3} routing {4}' -f $flags122
+                if (!$text.Contains($line122)) {throw 'CTR122 wrong configuration'}
+                if ($World95 -eq 'Cart' -and $env:CTR_OPT111.Contains('T') -and
+                    $text -notmatch 'CTR122 late [1-9]\d* avg wait') {throw 'No deferred skin jobs'}
+                if ($World95 -eq 'Cart' -and $env:CTR_OPT111.Contains('R') -and
+                    $text -notmatch 'CTR122 late .* sorted [1-9]\d*') {throw 'No radix work'}
+                $text -split "`n" | Select-String 'CTR122'
+            }
             if ($env:CTR_OPT111 -eq 'A') {
                 if ($text -notmatch 'CTR112 grid PASS') {throw 'Incomplete grid probe'}
                 $grid=@(Get-ChildItem "$env:APPDATA\Azahar\sdmc\grid112-*.bgr" | Where-Object LastWriteTime -ge $start)
@@ -172,7 +188,7 @@ try {
             }
             foreach ($test111 in @('Z','H','P')) {
                 $index111=@{Z=1;H=2;P=5}[$test111]
-                if ($env:CTR_OPT111.Contains($test111) -ne ([long]$jobs111[$index111] -gt 0)) {
+                if (($env:CTR_OPT111.Contains($test111) -or ($test111 -eq 'P' -and $env:CTR_OPT111.Contains('T'))) -ne ([long]$jobs111[$index111] -gt 0)) {
                     throw "CTR111 unexpected work for $test111"
                 }
             }
@@ -187,6 +203,22 @@ try {
                 $text -notmatch 'CTR110 maps [1-9]\d* compressed' -or $text -match 'IO errors [1-9]') {
                 throw 'CTR110: missing adaptive formats or texture I/O error'
             }
+        }
+        if ($World95 -eq 'Dungeon') {
+            $text -split "`n" | Select-String 'CTR117|CTR96 preload|CTR91 play '
+            foreach ($frame in 48,89,180,240) {
+                $shot=Get-Item "$env:APPDATA\Azahar\sdmc\room117-$frame.bgr"
+                if ($shot.LastWriteTime -lt $start -or $text -notmatch "CTR117 probe $frame cell \w+ parts [1-9]\d* waiting 0\b") {
+                    throw "Dungeon: missing geometry or stale capture at $frame"
+                }
+                Copy-Item $shot.FullName $binaryDir
+            }
+            python "$PSScriptRoot\check_dungeon_frames117.py" $binaryDir
+            if ($LASTEXITCODE) {throw 'Dungeon: bad frame captures'}
+            if ($text -notmatch '(?s)CTR117 arrival 0005de24 ready.*CTR117 arrival 000371de ready.*CTR91 play end frames 240 .*empty 0 IO errors 0.*CTR93 exit graphics released') {
+                throw 'Dungeon: failed arrival or shutdown'
+            }
+            return
         }
         if ($tune109) {
             Copy-Item $log "$binaryDir\Gpu109.log"
@@ -212,6 +244,16 @@ try {
         }
         if ($dspProbe) {
             Copy-Item $log 'build\ctr-shared\CartDSP95.log'
+            if ($text -match 'CTR123 opening start') {
+                if ($text -notmatch 'CTR123 opening complete') {throw 'Opening did not finish'}
+                foreach ($frame in 4,45,180) {
+                    $shot=Get-Item "$env:APPDATA\Azahar\sdmc\title123-$frame.bgr"
+                    if ($shot.LastWriteTime -lt $start) {throw 'Stale opening capture'}
+                    Copy-Item $shot.FullName $binaryDir
+                }
+                python "$PSScriptRoot\check_title123.py" $binaryDir
+                if ($LASTEXITCODE) {throw 'Opening frame check failed'}
+            }
             if ($text -notmatch 'CTR96 DSP music blocks [1-9]\d* drained 0 .*peak ([2-9]|10)\b' -or
                 $text -notmatch 'CTR audio close writes \d+ dropped 0 drained 0' -or
                 $text -notmatch 'audio end .*underruns 0 dropped 0 rejected 0 errors 0') {
@@ -401,6 +443,29 @@ try {
             return
         }
         Copy-Item $log build\ctr-shared\exit93.log
+        if ($text -match 'CTR125 interactive locks') {
+            if ($text -notmatch '(?s)CTR125 interactive locks 1.*CTR125 lock [0-9a-f]+ level 1.*CTR93 request lock PASS' -or
+                $text -notmatch 'menu: lockpickingmenu closed: .*?, 0 script errors') {
+                throw 'Lock request or movie failure: see exit93.log'
+            }
+            foreach ($file in 'lock93.bgr','lock93.raw') {
+                $shot=Get-Item "$env:APPDATA\Azahar\sdmc\$file"
+                if ($shot.LastWriteTime -lt $start) {throw "Stale $file"}
+                Copy-Item $shot.FullName $binaryDir
+                python "$PSScriptRoot\screens93.py" "$binaryDir\$file"
+                if ($LASTEXITCODE) {throw "Invalid $file"}
+            }
+        }
+        if ($text -match 'CTR124 HOME FS' -and ($text -notmatch '(?s)CTR124 HOME FS suspend handles [1-9]\d* -> \d+.*CTR124 HOME FS restore handles.*CTR124 HOME FS suspend handles' -or
+            $text -match 'CTR91 FS read error')) {
+            throw 'HOME file pool did not suspend and resume cleanly: see exit93.log'
+        }
+        if ($text -match 'CTR116 HOME' -and $text -notmatch '(?s)bottom format 1 pending 0.*HOME suspend.*bottom format 2 pending 0.*HOME restore.*bottom format 1 pending 0') {
+            throw 'HOME bottom screen capture/restore failure: see exit93.log'
+        }
+        if ($text -match 'CTR115 exit' -and ($text -notmatch '(?s)HOME restore wide 0.*HOME suspend wide 0.*CTR115 exit suspended 1.*CTR115 exit frame fence 0.*CTR115 HOME skip display suspended 1' -or $text -match '(?s)CTR115 exit suspended 1.*CTR106 HOME GSP')) {
+            throw 'HOME close touched display or missed suspend: see exit93.log'
+        }
         if ($text -match 'CTR106 scene' -and $text -notmatch '(?s)display probe 4 source 400 output 800.*display probe 5 source 320 output 800.*CTR106 HOME GSP .*?pending 0.*HOME suspend wide 0.*HOME restore wide 0.*display probe 7 source 320 output 800.*display probe 10 source 400 output 400') {
             throw 'Wide output, scaling or HOME transition failure: see exit93.log'
         }
@@ -471,6 +536,7 @@ try {
     }
     if ($azcfgBytes) { [IO.File]::WriteAllBytes($azcfg,$azcfgBytes) }
     if ($ContinueProbe -and $probe) { Remove-Item -LiteralPath $probe.FullName -Recurse -Force }
+    if ($keep117) {Remove-Item -LiteralPath $keep117.FullName -Recurse -Force}
     Remove-Item $mode -ErrorAction SilentlyContinue
     if ($created111) {Remove-Item -LiteralPath $cfg111}
     if ($copied110) {Remove-Item -LiteralPath $pack110}

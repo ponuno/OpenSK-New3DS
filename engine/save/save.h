@@ -306,7 +306,8 @@ OskResult osk_save_io_scan(void);
 OskResult osk_save_io_delete(int slot);
 /* Main thread: returns 1 once per completed job. */
 int osk_save_io_poll(OskSaveIoResult *out);
-/* Last scan results (valid after a SCAN or WRITE completed). */
+/* First SCAN/WRITE/DELETE populates the list. Later writes and deletes refresh
+ * their slot only; request SCAN to pick up external changes. */
 const OskSaveSlotInfo *osk_save_io_slot(int slot);
 /* Newest valid slot by save_index then timestamp, -1 if none. */
 int osk_save_io_latest(void);

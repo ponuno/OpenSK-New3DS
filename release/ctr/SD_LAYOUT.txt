@@ -4,7 +4,6 @@ sdmc:/
   OpenSK-Skyrim-New3DS.cia     install once with FBI / установить один раз
   3ds/
     OpenSK/
-      OpenSK.sha256           manifest from the converter
       language93.txt            selected text language
       worlds.osk
       world_tamriel.osk
@@ -13,10 +12,11 @@ sdmc:/
       meshes.osk
       maps58.idx
       maps58.bin
+      maps110.bin               adaptive ETC1/ETC1A4
       ...                       all files from the converter output
       saves/                    created by the game; back up before updating
 
-Do not copy a Skyrim data folder into this directory. Run OpenSK.exe on a
-Windows PC, let it convert your own legal copy of Skyrim (2011), and copy the
+Do not copy a Skyrim data folder into this directory. Run the converter on
+Windows, Linux or macOS with your own copy of Skyrim (2011), and copy the
 resulting OpenSK folder here. Keep the manifest and the whole folder
 together; do not mix files from different converter versions.

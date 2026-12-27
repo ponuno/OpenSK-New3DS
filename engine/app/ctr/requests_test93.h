@@ -105,15 +105,24 @@ static bool requests93_test_book(void) {
     return true;
 }
 
-static bool requests93_test_lock(void) {
+static bool requests93_test_lock(bool interactive) {
     const OskRecLookup *locks = ui_tab("ULCK");
     const u32 ref = locks && locks->hdr.count ? locks->keys[0] : 0;
     OskInventory *inv = osk_inv_player();
     if (!inv) return false;
     osk_inv_add(inv, 0x0000000Au, 5, 0);
     const int before = osk_inv_count(inv, 0x0000000Au);
-    osk_ui_open_lock(ref, 1);
-    req93_begin();
+    if (interactive) {
+        if (!ctr125_try_lock(ref)) {
+            OSK_LOGE("CTR125 missing lock request %08lx picks %d",(unsigned long)ref,before);
+            return false;
+        }
+        requests93(0);
+        if (tab83!=REQUEST93 || osk_ui_screen()!=OSK_UI_LOCK) return false;
+    } else {
+        osk_ui_open_lock(ref, 1);
+        req93_begin();
+    }
     bool captured = false, opened = false, closed = false;
     int after = before, phase = 0;
     for (int step = 0; step < 230; step++) {

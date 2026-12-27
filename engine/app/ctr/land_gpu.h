@@ -35,7 +35,7 @@ static void build_distant(void) {
 #include "residents.h"
 typedef struct { float xyz[3]; u8 rgba[4]; } WorldVertex96;
 _Static_assert(sizeof(WorldVertex96)==16,"PICA world stride");
-enum { MODEL_NV=120000, KEEP_NV=10000, MODEL_NI=450000, MODEL_PARTS=384 };
+enum { MODEL_NV=120000, KEEP_NV=10000, MODEL_NI=450000, OUTDOOR_PARTS=384, MODEL_PARTS=640 };
 enum { CAP=155000 };
 #include "lod_bridge.h"
 _Static_assert(MODEL_NV+KEEP_NV<=CAP && MODEL_PARTS<1024,"model cache capacity");
@@ -150,19 +150,36 @@ static u64 sky_map_key(OskGpuTexture handle) {
 }
 // During CPU preparation the preceding frame can still reference textures.
 static unsigned map_read_limit=10;
-static bool evict_map96(void) {
+static u32 loaded121[MAX_MAPS/32];
+static unsigned inspected121;
+static unsigned victim121(bool fenced) {
     unsigned old=0;
-    for (unsigned j=1;j<map_count;j++)
+    for (unsigned w=0;w<MAX_MAPS/32;w++) {
+        u32 bits=loaded121[w];
+        while (bits) {
+            unsigned j=32*w+__builtin_ctz(bits);
+            bits&=bits-1;
+            inspected121++;
+            if (maps[j].stamp!=epoch && (fenced || maps[j].stamp!=epoch-1) &&
+                (!old || maps[j].stamp<maps[old].stamp)) old=j;
+        }
+    }
+    return old;
+}
+static bool evict_map96(void) {
+    unsigned old=residency121?victim121(acquired):0;
+    if (!residency121) for (unsigned j=1;j<map_count;j++)
         if (maps[j].tex.data && maps[j].stamp!=epoch && (acquired || maps[j].stamp!=epoch-1) &&
             (!old || maps[j].stamp<maps[old].stamp)) old=j;
     if (!old) return false;
+    loaded121[old>>5]&=~(1u<<(old&31));
     resident_bytes-=map_size96(&maps[old].tex);
     C3D_TexDelete(&maps[old].tex);
     maps[old].tex=(C3D_Tex){0};
     evictions++;
     return true;
 }
-static unsigned lookup_map(u64 key) {
+static unsigned lookup_map_mode117(u64 key,bool speculative) {
     unsigned id=map_hash[diffuse_slot(key)];
     if (!id) return 0;
     typeof(*maps) *m=maps+id;
@@ -175,12 +192,13 @@ static unsigned lookup_map(u64 key) {
     unsigned base=m->packed?(m->rgb?w*h/2:w*h):2*w*h;
     unsigned size=m->rgb&&use_mips?C3D_TexCalcTotalSize(base,C3D_TexCalcMaxLevel(w,h)):base;
     while (resident_bytes+size>map_budget110())
-        if (!evict_map96()) return 0;
+        if (speculative || !evict_map96()) return 0;
     reads++;
     C3D_Tex t={0};
     unsigned retries=0;
     GPU_TEXCOLOR fmt=m->packed?(m->rgb?GPU_ETC1:GPU_ETC1A4):(m->rgb?GPU_RGB565:GPU_RGBA4);
     while (!(m->rgb&&use_mips?C3D_TexInitMipmap(&t,w,h,fmt):C3D_TexInit(&t,w,h,fmt))) {
+        if (speculative) return 0;
         /* World streaming can exhaust linear memory below the cache cap.
          * Reclaim stale textures before dropping a visible actor's material. */
         if (retries++<2 && evict_map96()) continue;
@@ -212,10 +230,12 @@ static unsigned lookup_map(u64 key) {
     C3D_TexSetWrap(&t,GPU_REPEAT,GPU_REPEAT);
     C3D_TexFlush(&t);
     m->tex=t;
+    loaded121[id>>5]|=1u<<(id&31);
     resident_bytes+=map_size96(&t);
     uploads++;
     return id;
 }
+static unsigned lookup_map(u64 key) { return lookup_map_mode117(key,false); }
 // Riverwood fixture: five columns, six rows, four quadrants per cell.
 enum { BAKED_LIMIT=48 };
 static C3D_Tex baked[BAKED_LIMIT];
@@ -499,6 +519,9 @@ static void subtitles96_free(void);
 #include "hud95_state.h"
 static void hud95_draw(const Hud95 *s);
 static void hud95_free(void);
+static void title123_start(bool enable);
+static bool title123_draw(void);
+static void title123_free(void);
 static void aim83(void) {
     if (osk_app_race_menu_open()) return;
     C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
@@ -512,6 +535,10 @@ static void aim83(void) {
     C3D_TexEnvInit(env);
     C3D_TexEnvSrc(env,C3D_Both,GPU_PRIMARY_COLOR,0,0);
     C3D_TexEnvFunc(env,C3D_Both,GPU_REPLACE);
+    if (title123_draw()) {
+        subtitles96_draw();
+        return;
+    }
     const Hud95 *hud=ctr95_hud();
     bool visible=hud->visible && !osk_dialogue_active() && !osk_app_player_dead() &&
                  osk_ui_settings()->hud_opacity>0 && !osk_ui_active();
@@ -678,6 +705,8 @@ static struct {
     unsigned count,nb,ni,calls,mapped,cutouts,base,lod,clip;
 } saved;
 static unsigned candidates_seen,budget_skips,budget_lost,alpha_skips,kept_parts;
+static unsigned indoor_budget117,indoor_maps117,indoor_ahead117,indoor_seams117,indoor_wait117;
+static unsigned indoor_parts117,indoor_vertices117,indoor_indices117;
 static u16 previous_slot[1024];
 static unsigned part_hash(u32 mesh,unsigned sub,const float *w) {
     u32 hash=(mesh>>7)^sub;
@@ -798,10 +827,31 @@ static void invalidate_mesh(u32 mesh) {
     for (unsigned i=0;i<LAND_QUADS;i++) if (land_cache[i].mesh==mesh) land_cache[i].mesh=0;
     for (unsigned i=0;i<1024;i++) if (cache[i].mesh==mesh) cache[i].mesh=0;
 }
+static unsigned sorted120;
 // Stable typed merge: no indirect comparator or byte-wise swaps on ARM11.
 static inline __attribute__((always_inline)) void order_parts(ModelChoice **a,unsigned n,bool material) {
     static ModelChoice *tmp[2048];
     ModelChoice **src=a,**dst=tmp;
+    /* A material key is 13 texture bits and 9 coverage bits. Keep equal
+       materials in projected-area order, including across moving cameras. */
+    if (sort120 && material && n>=128) {
+        _Static_assert(MAX_MAPS<=8192,"material key width");
+        for (unsigned shift=0;shift<22;shift+=8) {
+            u16 offsets[256]={0};
+            for (unsigned i=0;i<n;i++) offsets[(src[i]->key>>shift)&255]++;
+            unsigned sum=0;
+            for (unsigned i=0;i<256;i++) {
+                unsigned length=offsets[i];
+                offsets[i]=sum;
+                sum+=length;
+            }
+            for (unsigned i=0;i<n;i++) dst[offsets[(src[i]->key>>shift)&255]++]=src[i];
+            ModelChoice **swap=src; src=dst; dst=swap;
+        }
+        memcpy(a,src,n*sizeof *a);
+        sorted120+=n;
+        return;
+    }
     for (unsigned w=1;w<n;w*=2) {
         for (unsigned start=0;start<n;start+=2*w) {
             unsigned mid=start+w<n?start+w:n,end=start+2*w<n?start+2*w:n;
@@ -880,6 +930,10 @@ static unsigned collect111(const OskAppFrame *f,float tx,float ty) {
         // A newcomer needs ~20% more projected radius to displace an
         // existing instance. Never bypass frustum or depth rejection.
         float score=radius2/dist2*(prior?1.44f:1.f);
+        /* Large nearby opaque pieces first when a room exceeds the index
+           budget. Size is a proxy; the draw list has no wall/floor tag. */
+        if (f->interior && d->pass==OSK_PASS_OPAQUE && radius2>=160.f*160.f &&
+            dist2<=radius2*2.f+2.f*640.f*640.f) score*=2.f;
         records[count]=(ModelChoice){d,score,0,mask,dist2,scale2,x,y,depth,0,prior,{0}};
         choices[count]=records+count;
         count++;
@@ -902,11 +956,21 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
         if (!s->index_count) continue;
         ModelChoice *part=choices[i];
         unsigned limit=MODEL_NV+(part->prior?KEEP_NV:0);
+        /* Use existing arena slack only indoors. Retain the same hysteresis
+           and leave 5k vertices free even when all selections are retained. */
+        if (residency121 && f->interior) limit=CAP-5000-(part->prior?0:KEEP_NV);
         // LOD shares the original vertex buffer but consumes fewer indices.
         part->range=detail_range(h,s,d,part->dist2,part->scale2,120.f/ty,f->interior);
-        if (selected==MODEL_PARTS || nv+s->vertex_count>limit || part->range.index_count>MODEL_NI-ni) {
+        bool full=selected>=(f->interior?MODEL_PARTS:OUTDOOR_PARTS);
+        if (full || nv+s->vertex_count>limit || part->range.index_count>MODEL_NI-ni) {
             if (preload) continue;
             budget_skips++;
+            if (f->interior) {
+                indoor_budget117++;
+                if (full) indoor_parts117++;
+                else if (nv+s->vertex_count>limit) indoor_vertices117++;
+                else indoor_indices117++;
+            }
             budget_lost+=choices[i]->prior;
             continue;
         }
@@ -919,6 +983,7 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
             if (j<dyn_fx_count) continue;
         }
         unsigned tex=lookup_map(mat->diffuse_key);
+        if (!preload && f->interior && mat->diffuse_key && !tex) indoor_maps117++;
         if (preload && mat->diffuse_key && !tex) {
             if (ctr_sky_map(mat->diffuse_key)) preload->unloaded++;
             else preload->unindexed++;
@@ -1095,7 +1160,7 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
         Batch *g=nb?batches+nb-1:NULL;
         if (!g || c->local || g->transform || g->key!=choice->key || nv<g->first || nv+s->vertex_count-g->first>65536) {
             g=batches+nb++;
-            *g=(Batch){choice->key,nv,tail[bank],tail[bank],c->local?i+1:0,probe109};
+            *g=(Batch){choice->key,nv,tail[bank],tail[bank],c->local?i+1:0,probe109 || cull114};
         }
         /* Don't split mixed batches or change draw order. Mirrored transforms,
            foliage and cutouts keep the existing two-sided behaviour. */
@@ -1198,7 +1263,7 @@ submit:
         screen.tris+=ni/3;
     }
 }
-static void submit_models(const C3D_Mtx *mvp) {
+static void submit_models(const C3D_Mtx *mvp,bool interior) {
     ModelFrame *b=screen.models;
     bool local=false,culling=false,early=false;
     DrawRun108 run={.tex=~0u,.state=~0u};
@@ -1232,7 +1297,7 @@ static void submit_models(const C3D_Mtx *mvp) {
             run.state=g->key&511;
             C3D_AlphaTest((g->key&256)!=0,GPU_GEQUAL,g->key&255);
         } else skipped_state108++;
-        bool back=(flags109&CULL109) && g->one_sided;
+        bool back=!interior && (flags109&CULL109) && g->one_sided;
         if (back!=culling) C3D_CullFace(back?GPU_CULL_BACK_CCW:GPU_CULL_NONE);
         culling=back;
         if (back) work109.culled_batches++;
@@ -1261,6 +1326,28 @@ static u64 kick_ticks;
 static unsigned remote_draws;
 static struct { u64 app,render,model,npc; float gpu; unsigned n; } profile;
 #include "exterior.h"
+static unsigned indoor_prefetched117;
+/* Texture uploads are synchronous on CTR. Only speculate after visible
+   materials, with space for a full 128x128 mip chain and no cache eviction. */
+static void warm_room_maps117(unsigned extra) {
+    if (linearSpaceFree()<3u*1024*1024 || resident_bytes+48*1024>map_budget110()) return;
+    const OskWorldStats *ws=osk_world_stats();
+    unsigned limit=reads+extra;
+    if (limit>map_read_limit) limit=map_read_limit;
+    for (unsigned i=0;i<ws->room_mesh_count && reads<limit;i++) {
+        const u8 *base=(const void *)(uintptr_t)osk_res_mesh_gpu(ws->room_mesh[i]);
+        const OskMeshHeader *h=(const void *)base;
+        if (!h || h->magic!=OSK_MESH_MAGIC) continue;
+        const OskMaterial *materials=(const void *)(base+h->material_offset);
+        for (unsigned j=0;j<h->material_count && j<8 && reads<limit;j++) {
+            u64 key=materials[j].diffuse_key;
+            unsigned id=ctr_sky_map(key);
+            if (!id || maps[id].tex.data) continue;
+            if (resident_bytes+48*1024>map_budget110()) return;
+            if (lookup_map_mode117(key,true)) indoor_prefetched117++;
+        }
+    }
+}
 #include "precip93.h"
 static void acquire_frame(void) {
     if (acquired) return;
@@ -1311,6 +1398,7 @@ static bool land_draw(const OskAppFrame *f) {
     if (omit107!=NO_PARTICLES107) precip93_prepare(f);
     bool wide=wide93_sync();
     unsigned parts=screen.parts;
+    bool deferred118=false;
     u64 prep=svcGetSystemTick(),prior_wait=wait_ticks;
     float ty=tanf(f->view.fov_y*.5f),tx=ty*C3D_AspectRatioTop;
     clip_view(&f->view,tx,ty);
@@ -1333,16 +1421,20 @@ static bool land_draw(const OskAppFrame *f) {
         }
         bool parallel=start_skin109(f);
         if (!parallel) skin_stage105(f);
-        map_read_limit=10;
+        /* A busy FX/NPC frame must not starve the room's static surfaces.
+           Reserve up to two additional reads within the existing cap. */
+        map_read_limit=f->interior && reads>8 ? (reads<38?reads+2:40) : 10;
         if (omit107!=NO_STATIC107) {
             if (!collecting) count=collect111(f,tx,ty);
             prepare_models(f,ty,NULL,count);
         }
-        if (parallel) {
+        deferred118=parallel && overlap118 && !level_probe95;
+        if (parallel && !deferred118) {
             LightEvent_Wait(&worker109.done);
             work109.jobs++;
             skinJobs111++;
         }
+        if (f->interior && !reads && !(screen.room_frames%8)) warm_room_maps117(1);
     }
     profile.model+=svcGetSystemTick()-prep-(wait_ticks-prior_wait);
     acquire_frame();
@@ -1550,7 +1642,15 @@ static bool land_draw(const OskAppFrame *f) {
     C3D_BindProgram(&screen.shader);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,screen.matrix,&mvp);
     u64 t0=svcGetSystemTick();
-    if (omit107!=NO_STATIC107) submit_models(&mvp);
+    if (omit107!=NO_STATIC107) submit_models(&mvp,f->interior);
+    if (deferred118) {
+        u64 begin118=svcGetSystemTick();
+        LightEvent_Wait(&worker109.done);
+        wait118+=svcGetSystemTick()-begin118;
+        work109.jobs++;
+        skinJobs111++;
+        late118++;
+    }
     world_layout96(false);
     unsigned player0=dyn_body_parts,skins0=dyn_skin_parts,sprites0=dyn_sprites,calls0=dyn_calls;
     C3D_Mtx relative;
@@ -1590,6 +1690,15 @@ static bool land_draw(const OskAppFrame *f) {
     if (f->interior && f->transition==OSK_APP_TRANSITION_NONE) {
         screen.room_frames++;
         screen.room_empty+=!screen.last_parts;
+        const OskWorldStats *ws=osk_world_stats();
+        indoor_ahead117+=ws->room_ahead;
+        indoor_seams117+=ws->room_close;
+        indoor_wait117+=ws->room_waiting;
+        if (screen.room_frames==1 || !(screen.room_frames%150))
+            OSK_LOGI("CTR117 cell %08lx rooms %u/%u pending %u overflow %u | cumulative ahead %u seams %u missing structure %u budget %u maps %u prefetched %u",
+                     (unsigned long)f->location_form,(unsigned)ws->rooms_visible,(unsigned)ws->rooms_total,
+                     (unsigned)ws->refs_pending,(unsigned)ws->draws_overflow,indoor_ahead117,indoor_seams117,
+                     indoor_wait117,indoor_budget117,indoor_maps117,indoor_prefetched117);
     }
     ++screen.submitted;
     if (screen.submitted<=5 || screen.submitted==30) {
@@ -1597,6 +1706,8 @@ static bool land_draw(const OskAppFrame *f) {
         osk_log_flush();
     }
     if (screen.submitted==450 || screen.submitted%1000==0) {
+        OSK_LOGI("CTR122 frames %u late %u bone hits %u sorted %u resident checks %u trigger hits %u misses %u",
+                 screen.submitted,late118,reused119,sorted120,inspected121,range_hits122,range_misses122);
         OSK_LOGI("CTR91 render %u elapsed %lu ms land %u/%u models %u skipped %u empty %u free %lu KiB",
             screen.submitted,(unsigned long)(osGetTime()-screen.start),screen.textured,screen.draws,
             screen.parts,screen.skipped,screen.empty,(unsigned long)linearSpaceFree()/1024);
@@ -1627,16 +1738,18 @@ static bool capture_pixels96(const char *path,u8 *pixels,u16 fw,u16 fh) {
         if (fwrite(row,1,width*3,file)!=width*3) { fclose(file); return false; }
     }
     OSK_LOGI("CTR91 PICA capture %s different %u %ux%u wide %d",path,different,width,height,(int)wide93_active);
-    return fclose(file)==0 && different>1000;
+    /* Only the opening blackout intentionally has no contrast. Its pixel
+       values are checked by check_title123.py after the file is closed. */
+    return fclose(file)==0 && (different>1000 || !strcmp(path,"sdmc:/title123-4.bgr"));
 }
 static void land_mark93(const char *step) {
     OSK_LOGI("CTR93 land exit %s",step);
-    osk_log_flush();
+    if (!home115_suspended) osk_log_flush();
 }
 static void land_shutdown(void) {
     stop_worker109();
     land_mark93("begin");
-    if (screen.top) home106_prepare();
+    if (screen.top) home106_prepare(false);
     land_mark93("frame sync");
     fx95_shutdown();
     dyn_shutdown();
@@ -1653,6 +1766,7 @@ static void land_shutdown(void) {
     if (tiles109) linearFree(tiles109);
     for (unsigned i=0;i<BAKED_LIMIT;i++) if (baked[i].data) C3D_TexDelete(baked+i);
     osk_file_close(&map_file);
+    memset(loaded121,0,sizeof loaded121);
     while (map_count) if (maps[--map_count].tex.data) C3D_TexDelete(&maps[map_count].tex);
     land_mark93("textures and maps");
     wide93_shutdown();
@@ -1664,6 +1778,7 @@ static void land_shutdown(void) {
     prompt93_free();
     subtitles96_free();
     hud95_free();
+    title123_free();
     if (fps93) { linearFree(fps93); fps93=NULL; }
     C3D_RenderTargetDelete(screen.top);
     land_mark93("targets");

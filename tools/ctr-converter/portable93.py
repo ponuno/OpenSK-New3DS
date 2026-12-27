@@ -251,12 +251,13 @@ def main():
                   ("fx95",lambda: c.run(sys.executable,SCRIPTS/"fx95.py",tmp,"--profile",args.profile)),
                   ("ui",c.stage_interface),
                   ("skin95",lambda: stage_skin95(c,args.profile)),
+                  ("etc1",lambda: c.run(sys.executable, "-I", SCRIPTS/"maps110.py", tmp, c.o("maps110.bin"))),
                   ("audio",c.stage_audio95))
         voice_files = options95.convert(c, stages, args, vita)
         names = [n+".osk" for n in (CORE+" "+PACKS).split()] + [m+".oswz" for m in vita.UI_MOVIES]
         (Path(tmp)/"language93.txt").write_bytes((lang+"\n").encode("ascii"))
         names += ["chargen.osk","chargen_tex.osk","skillsky.osk","hud95.bin","panels88.bin","radar88.bin",
-                  "fx95.bin","maps58.bin","maps58.idx","oct94.bin","title93.bin","language93.txt"]
+                  "fx95.bin","maps58.bin","maps58.idx","maps110.bin","oct94.bin","title93.bin","language93.txt"]
         names += ["sounds.osk","music.osk","soundscape.osk"]
         names += list(MENU_FILES)
         names += [n+".osk" for n in WORLD] + SIDE_FILES

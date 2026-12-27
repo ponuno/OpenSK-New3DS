@@ -12,10 +12,11 @@ if [[ ${1:-} != relink || ! -f $out/shared.o || engine/audio/mixer.c -nt $out/sh
    [[ -n $(find engine/asset/{asset_shim,resource}.{c,h} engine/world/world.{c,h} engine/app/app.c engine/game/player_body.{c,h} \
         engine/actor/actor.{c,h} engine/audio/audio.{c,h} engine/audio/audio_internal.h engine/dialogue/dialogue.h \
         engine/ui/ui_swf.c engine/core/letters.{c,h} engine/quest/quest_{ai,cond,more}.c engine/quest/quest_internal.h \
+        engine/save/save{,_io}.c engine/save/save.h \
         -newer "$out/shared.o" -print -quit) ]] ||
    [[ -n $(find engine/app/ctr engine/hud -maxdepth 1 \
        \( -name '*.patch' -o -name '*.c.inc' -o -name 'skills95_menu.inc' -o -name 'skills95.sh' \
-          -o -name 'hud95_state.h' -o -name 'hud95_app.h' -o -name 'hud.h' \) \
+           -o -name 'hooks_test93.h' -o -name 'hud95_state.h' -o -name 'hud95_app.h' -o -name 'hud.h' \) \
        -newer "$out/shared.o" -print -quit) ]]; then
     bash engine/gfx/ctr/check_shared.sh
 fi

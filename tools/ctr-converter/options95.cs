@@ -11,7 +11,7 @@ namespace OpenSkPortable
     internal sealed partial class PortableForm
     {
         private readonly string[] _profiles = { "Performance", "Balanced", "Quality" };
-        private readonly string[] _stages = { "core", "motion", "actors", "effects", "world", "textures", "light95", "maps", "fx95", "ui", "skin95", "audio", "voices" };
+        private readonly string[] _stages = { "core", "motion", "actors", "effects", "world", "textures", "light95", "maps", "fx95", "ui", "skin95", "etc1", "audio", "voices" };
         private readonly long[,] _estimate = new long[3, 2];
         private readonly Label[] _captions = new Label[4];
         private readonly ComboBox[] _choices = new ComboBox[4];
@@ -48,7 +48,7 @@ namespace OpenSkPortable
             _card.Controls.AddRange(new Control[] { _space, _voiceHint, _sd });
             Controls.Add(_verify);
             _tips.SetToolTip(_profile, "Controls character detail, baked shading and textures.\nShading rays per vertex: 4 / 10 / 24. Effect sprites: 32 / 64 / 128.\nWorld texture limits (base / hero / normal):\nPerformance 128 / 256 / 64\nBalanced 256 / 512 / 128\nQuality 512 / 1024 / 256\n3DS atlas: 64 / 128 (64 for distant terrain) / 128. Interface: 128.");
-            _tips.SetToolTip(_mode, "Redo forces one stage in addition to changed or missing stages.");
+            _tips.SetToolTip(_mode, "All profiles include adaptive ETC1/ETC1A4. Redo etc1 rebuilds the compressed textures.");
             _tips.SetToolTip(_sd, "Look for 3DS folders on local drives and check free space. Read only.");
             _tips.SetToolTip(_verify, "Verify the output against OpenSK.sha256 without Skyrim.");
             _profile.SelectedIndexChanged += delegate { UpdateSpace(); };

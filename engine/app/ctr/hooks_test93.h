@@ -7,8 +7,14 @@
 #include <stdbool.h>
 
 bool ctr93_hooks_test(bool (*tick)(OskInput));
+bool ctr125_try_lock(u32 ref);
 
 #ifdef OSK_CTR_HOOKS93_H
+/* Exercise the same gate as a door or chest, without bypassing the
+ * interactive flag, key check or pick count by opening the movie directly. */
+bool ctr125_try_lock(u32 ref) {
+    return ref && !unlock(ref,1) && s_lock_ref==ref && s_lock_level==1;
+}
 /* Invoke the installed Papyrus bindings, including the quest state writes
  * and callback dispatch. A void native completing is not proof of an effect. */
 static bool h93_native(const char *cls, const char *name, u32 ref, const OskScriptValue *args, u32 n) {

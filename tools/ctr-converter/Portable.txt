@@ -24,5 +24,9 @@ the selection. Copy language93.txt together with title93.bin and game data.
 Older packs without language93.txt default to Russian. Japanese data uses
 English native controls. All files from the extracted folder are required.
 
+All profiles generate maps110.bin (adaptive ETC1/ETC1A4). Keep maps58.bin
+and maps58.idx too. To test uncompressed textures, move maps110.bin off
+the SD card while the game is closed. Use "Redo etc1" to rebuild it.
+
 The output folder contains conversion.log and the checksums in
 OpenSK.sha256. If an error occurs, attach the log to your problem report.

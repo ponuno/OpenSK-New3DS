@@ -23,6 +23,7 @@ extern "C" {
 #include "combat/combat.h"
 #include "game/crime.h"
 #include "game/mount.h"
+#include "inventory/inventory.h"
 #include "quest/quest.h"
 #include "save/save.h"
 #include "world/world_prop.h"
@@ -431,6 +432,19 @@ static void shop() {
     CHECK_EQ(F->interior, 0);
     CHECK_EQ(F->transitions_done, done);
     CHECK_EQ(F->transition, OSK_APP_TRANSITION_NONE);
+
+    u32 lock_ref = 0, lock_level = 0;
+    CHECK_EQ(osk_app_take_lock_request(&lock_ref, &lock_level), 0);
+    OskInventory *inv = osk_inv_player();
+    CHECK_EQ(osk_inv_add(inv, 0xAu, 1, 0), 1);
+    F = press(OSK_BTN_CROSS, 1);
+    CHECK_EQ(F->transition, OSK_APP_TRANSITION_NONE);
+    CHECK_EQ(osk_app_take_lock_request(&lock_ref, &lock_level), 1);
+    CHECK_EQ(lock_ref, R_DOOR_OUT);
+    CHECK(lock_level >= 1 && lock_level <= 100);
+    CHECK_EQ(osk_app_take_lock_request(&lock_ref, &lock_level), 0);
+    CHECK_EQ(osk_quest_ref_lock(osk_quest_app_sys(), R_DOOR_OUT, nullptr), 1);
+    CHECK_EQ(osk_inv_remove(inv, 0xAu, 1), 1);
 
     s_days = at_hour(24.0 + 9.0); /* in the morning */
     F = idle(30);

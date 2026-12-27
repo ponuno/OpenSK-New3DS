@@ -1,6 +1,8 @@
 param(
     [string]$Cia = 'build\ctr-opensk\OpenSK-Skyrim-New3DS.cia',
     [string]$ConverterZip = 'build\OpenSK-3DS-Windows-x64.zip',
+    [string]$Linux = 'build\OpenSK-3DS-Linux-x64.tar.gz',
+    [string]$Mac = 'build\OpenSK-3DS-macOS-source.tar.gz',
     [string]$OutDir = 'build\release-ctr-first',
     [string]$Status = 'release-candidate'
 )
@@ -17,12 +19,16 @@ if (!(Test-Path -LiteralPath (Join-Path $root 'LICENSE') -PathType Leaf)) {
 }
 $ciaPath = Resolve-Input $Cia
 $zipPath = Resolve-Input $ConverterZip
+$linuxPath = Resolve-Input $Linux
+$macPath = Resolve-Input $Mac
 $out = if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $root $OutDir }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
 # Public files only. Never copy game data, saves, logs, keys or local paths.
 Copy-Item -LiteralPath $ciaPath -Destination (Join-Path $out 'OpenSK-Skyrim-New3DS.cia') -Force
 Copy-Item -LiteralPath $zipPath -Destination (Join-Path $out 'OpenSK-3DS-Windows-x64.zip') -Force
+Copy-Item -LiteralPath $linuxPath -Destination (Join-Path $out 'OpenSK-3DS-Linux-x64.tar.gz') -Force
+Copy-Item -LiteralPath $macPath -Destination (Join-Path $out 'OpenSK-3DS-macOS-source.tar.gz') -Force
 foreach ($name in 'README.md','README.ru.md','RELEASE_NOTES.md','CREDITS.md','SD_LAYOUT.txt') {
     Copy-Item -LiteralPath (Join-Path $docs $name) -Destination (Join-Path $out $name) -Force
 }

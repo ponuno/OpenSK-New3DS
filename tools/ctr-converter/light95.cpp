@@ -1,9 +1,18 @@
 // Standalone CTR post-pass. All work happens on a private copy of one OSKP.
+#ifdef _WIN32
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #undef near
 #undef far
+#else
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <cerrno>
+#include <cstring>
+#endif
 #include <osk/mesh.h>
 #include <osk/world.h>
 #include <osk/pak.h>
@@ -16,7 +25,9 @@
 #include <string>
 #include <tuple>
 #include <vector>
+#ifdef _OPENMP
 #include <omp.h>
+#endif
 
 using namespace std;
 static void check(bool ok) {
@@ -269,6 +280,7 @@ static void bake(Blob file,int samples,int steps) {
            meshes.size(),land.size(),sum.total,sum.shaded,sum.loss/(255.*max<u64>(1,sum.total)));
 }
 
+#ifdef _WIN32
 int wmain(int argc,wchar_t **argv) {
     if (argc!=4) {
         fprintf(stderr,"osk-light95 Performance|Balanced|Quality input.osk new-output.osk\n");
@@ -307,3 +319,46 @@ int wmain(int argc,wchar_t **argv) {
     if (rc) DeleteFileW(argv[3]);
     return rc;
 }
+#else
+int main(int argc,char **argv) {
+    if (argc!=4) return 2;
+    string mode=argv[1];
+    int n=mode=="Performance"?4:mode=="Balanced"?10:mode=="Quality"?24:0;
+    if (!n) return 2;
+#ifdef _OPENMP
+    omp_set_num_threads(min(6,omp_get_max_threads()));
+#endif
+    int fd=open(argv[3],O_CREAT|O_EXCL|O_RDWR,0644);
+    if (fd<0) { perror("light95: output"); return 1; }
+    FILE *src=fopen(argv[2],"rb");
+    void *p=MAP_FAILED;
+    size_t size=0;
+    int rc=1;
+    try {
+        check(src!=nullptr);
+        vector<char> buf(1024*1024);
+        while (size_t count=fread(buf.data(),1,buf.size(),src)) {
+            for (size_t off=0;off<count;) {
+                ssize_t written=write(fd,buf.data()+off,count-off);
+                if (written<0 && errno==EINTR) continue;
+                check(written>0);
+                off+=written;
+            }
+            size+=count;
+        }
+        check(!ferror(src) && size);
+        p=mmap(nullptr,size,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
+        check(p!=MAP_FAILED);
+        bake({static_cast<u8*>(p),size},n,n==4?1:n==10?4:8);
+        check(msync(p,size,MS_SYNC)==0 && fsync(fd)==0);
+        rc=0;
+    } catch (const exception &e) {
+        fprintf(stderr,"light95: %s\n",e.what());
+    }
+    if (src) fclose(src);
+    if (p!=MAP_FAILED) munmap(p,size);
+    if (close(fd)) rc=1;
+    if (rc) unlink(argv[3]);
+    return rc;
+}
+#endif

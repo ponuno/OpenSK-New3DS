@@ -180,7 +180,10 @@ static void requests93(u32 down) {
     if (osk_app_take_loot_request(&loot))
         osk_ui_open_container(loot.ref,loot.base,loot.kind,loot.owned,loot.name,loot.auto_close_s);
     else if ((menu=osk_app_take_actor_menu(&ref,&base,name))) actor_menu93(menu,ref,base,name);
-    else if (osk_app_take_lock_request(&ref,&base)) osk_ui_open_lock(ref,base);
+    else if (osk_app_take_lock_request(&ref,&base)) {
+        OSK_LOGI("CTR125 lock %08lx level %lu",(unsigned long)ref,(unsigned long)base);
+        osk_ui_open_lock(ref,base);
+    }
     else if (osk_app_take_book_request(&base,&ref,&take,&steal)) osk_ui_open_book(base,ref,take,steal);
     else if (osk_app_take_use_request(&base)) {
         OskRecFurn f;

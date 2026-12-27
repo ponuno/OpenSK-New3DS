@@ -19,8 +19,8 @@ OpenSK is an independent, open-source engine for The Elder Scrolls V: Skyrim (20
 | **Homebrew** | Luma3DS custom firmware and a CIA installer such as FBI. |
 | **Storage** | A FAT32 SD card and several gigabytes of free space on both the PC and the card. Check the finished output folder for the exact size. |
 | **Game data** | The Elder Scrolls V: Skyrim (2011) for Windows with `Skyrim.esm` and `Update.esm`. Special Edition is not supported. |
-| **Converter** | Windows 10/11 x64 and `OpenSK-3DS-Windows-x64.zip` from the same release. |
-| **Audio** | FFmpeg is bundled in the converter ZIP. Voice dialogue requires an installed voice archive and a selected voice language. |
+| **Converter** | Windows 10/11 x64, Linux x64 or macOS (experimental source package). |
+| **Audio** | Windows includes FFmpeg. Install it separately on Linux and macOS. Voices require a matching Skyrim archive. |
 
 ## Installation
 
@@ -32,10 +32,16 @@ Extract the release archive. It contains two main files:
 | --- | --- |
 | `OpenSK-Skyrim-New3DS.cia` | The game for New 3DS. Copy it to the SD card and install it with FBI. |
 | `OpenSK-3DS-Windows-x64.zip` | The Windows converter. Extract the whole folder and run `OpenSK.exe`. |
+| `OpenSK-3DS-Linux-x64.tar.gz` | Linux tools with a desktop interface and command line. |
+| `OpenSK-3DS-macOS-source.tar.gz` | Experimental Mac version. Compiles locally on first launch; untested on macOS. |
 
 Use a CIA and converter from the same release. Older or mismatched data packs may fail to load.
 
-### 2. Convert your Skyrim data on Windows
+### 2. Convert your Skyrim data
+
+**Linux and macOS:** Extract the archive and follow its `README.md` to install Python 3.11–3.14, Tk and FFmpeg. The Mac build also requires Xcode Command Line Tools and CMake. First launch downloads Python packages. Open a terminal in the extracted folder and run `./OpenSK`. Choose the Skyrim `Data` directory, a separate output directory, profile and languages. Click **Convert**, then **Verify**. For command-line options run `./OpenSK --help`. Continue with step 3.
+
+**Windows**
 
 Use simple paths with Latin characters for the game, converter, and output folder. For example:
 
@@ -52,11 +58,13 @@ Use simple paths with Latin characters for the game, converter, and output folde
 5. Select a separate **output folder** and start the conversion. Conversion can take a while; keep the window open and check that enough disk space is free.
 6. Wait for completion. The output folder will contain **`OpenSK`** and **`OpenSK.sha256`**.
 
+All three profiles build `maps110.bin` automatically. The converter keeps textures used by the CPU and those that lose too much detail in their original format. Copy `maps58.bin` and `maps58.idx` too. To compare with uncompressed textures, close the game and move `maps110.bin` off the card.
+
 > [!TIP]
 > The text language is selected in the converter. Menu and HUD language can be changed in the game settings. If your Skyrim copy does not contain the selected language, the converter reports it in `conversion.log`.
 
 > [!WARNING]
-> Do not mix files from different converter runs or versions. Always copy the complete `OpenSK` folder together with `OpenSK.sha256`. Do not copy the Skyrim `Data` folder into it.
+> Copy the complete `OpenSK` folder from one conversion. Keep `OpenSK.sha256` next to it on your PC for verification. Do not copy the Skyrim `Data` folder to the card.
 
 ### 3. Copy the output to the SD card
 
@@ -66,7 +74,7 @@ Create `3ds/OpenSK/` at the root of the SD card and copy the **contents** of the
 SD card/
 └── 3ds/
     └── OpenSK/
-        ├── OpenSK.sha256
+        ├── maps110.bin
         ├── language93.txt
         ├── worlds.osk
         ├── world_tamriel.osk
@@ -140,7 +148,7 @@ The **top screen** shows the game world. The **lower touchscreen** is used for t
 | Converter stops or reports errors | Check free disk space, Latin paths, and the presence of `Skyrim.esm` + `Update.esm`. Open `conversion.log` in the output folder for the failed step. |
 | Low FPS in a city or on the cart | Try the `Performance` profile, turn off Wide Mode, or reduce effects in settings. Performance depends on the scene and console revision. |
 | A save will not load | Do not mix data from different versions. Restore `saves/` from a backup and check free space on the SD card. |
-| 3DS Recorder does not start | Recording requires 178 MB mode. Start recording after the game has launched rather than only at console boot. |
+| 3DS Recorder stops when OpenSK starts | In Luma3DS, enable **Enable loading external FIRMs and modules** and **Enable game patching**. In Recorder, enable [Launch On Startup](https://github.com/BolgarMaxym97/3ds-recorder/blob/main/docs/guide.md#launch-on-startup), restart the console, then press **R + SELECT** inside OpenSK. Tested on New 3DS XL with Recorder 2.3.0. |
 
 ## Developer reference
 
@@ -177,7 +185,7 @@ powershell -ExecutionPolicy Bypass -File release\ctr\package_release.ps1 `
   -ConverterZip build\OpenSK-3DS-Windows-x64.zip
 ```
 
-The script copies the CIA, converter ZIP, readmes, licence, and credits, then writes and verifies `SHA256SUMS.txt` and `manifest.json`.
+The script copies the CIA, all three converter packages, readmes, licence, and credits, then writes and verifies `SHA256SUMS.txt` and `manifest.json`.
 
 </details>
 
@@ -187,7 +195,7 @@ The script copies the CIA, converter ZIP, readmes, licence, and credits, then wr
 | --- | --- |
 | [engine/app/ctr](../../engine/app/ctr) | PICA200 renderer, audio, intro, test scenarios, and CIA packaging |
 | [engine](../../engine) | Shared engine: world, actors, quests, UI, and saves |
-| [tools/ctr-converter](../../tools/ctr-converter) | Windows converter and graphical frontend |
+| [tools/ctr-converter](../../tools/ctr-converter) | Windows, Linux and macOS converters |
 | [tools/oskc](../../tools/oskc) | Game data conversion tools |
 | [scripts](../../scripts) | Build and server scripts |
 | [docs](../../docs) | Technical notes and decision logs |

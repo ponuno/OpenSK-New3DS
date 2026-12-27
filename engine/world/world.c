@@ -253,6 +253,10 @@ typedef struct WorldState {
     f32 portal_v[OSK_WORLD_MAX_PORTALS][8][3]; /* padded portal OBB corners for 2D scissor narrowing */
     u64 room_links[OSK_WORLD_MAX_ROOMS]; /* XLRM: rooms that are one with this one (no portal between them) */
     u64 room_visible; /* bit = room */
+#ifdef OSK_CTR
+    u64 room_near; /* camera rooms and direct neighbours, independent of view direction */
+    u32 room_cursor;
+#endif
     u64 room_full;    /* bit = visible room whose 2D portal scissor covers the full screen */
     f32 room_planes[OSK_WORLD_MAX_ROOMS][4][4]; /* inward world-space frustum planes of each scissored room */
     u32 shade_hour;   /* OSK_SUNSHADE_X: where the light is now */
@@ -2142,6 +2146,9 @@ static void build_rooms(u32 idx) {
     W.room_cache_frame = 0;
     W.room_cull = W.room_vis_ok = 0;
     W.room_visible = 0;
+#ifdef OSK_CTR
+    W.room_cursor = 0;
+#endif
     if (!c->prim_count) {
         OSK_LOGI("world: interior %08x: no room culling (no markers in the cell)", c->form_id);
         return;
@@ -2380,6 +2387,17 @@ static int rooms_update(const f32 cam[3], const f32 vp[16]) {
             return 0;
         }
     }
+#ifdef OSK_CTR
+    W.room_near = vis;
+    for (u64 seeds = vis; seeds; seeds &= seeds - 1)
+        W.room_near |= W.room_links[__builtin_ctzll(seeds)];
+    for (u32 p = 0; p < W.portal_count; p++) {
+        u32 a = W.portal_rooms[p][0], b = W.portal_rooms[p][1];
+        if (a >= W.room_count || b >= W.room_count) continue;
+        if ((vis >> a) & 1u) W.room_near |= (u64)1 << b;
+        if ((vis >> b) & 1u) W.room_near |= (u64)1 << a;
+    }
+#endif
     while (qh != qt && pops++ < 64u * OSK_WORLD_MAX_ROOMS) { /* rects only grow (by > 1e-3): bounded anyway */
         u32 r = queue[qh++ & (OSK_WORLD_MAX_ROOMS - 1u)];
         queued &= ~((u64)1 << r);
@@ -3766,6 +3784,9 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
     st->rooms_total = rooms_on ? W.room_count : 0;
     st->rooms_visible = 0;
     st->refs_culled_room = 0;
+#ifdef OSK_CTR
+    st->room_ahead = st->room_close = st->room_waiting = st->room_mesh_count = 0;
+#endif
     st->refs_hidden_enable = 0;
     if (rooms_on)
         for (u32 r = 0; r < W.room_count; r++) st->rooms_visible += (u32)(W.room_visible >> r & 1u);
@@ -3872,6 +3893,31 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
                 }
                 /* refs: the unbatched segment always, the batched segment only when some batch fell back */
                 const u8 *hid = we_mask(ci + 1); /* W2: enable parents / quest-disabled refs */
+#ifdef OSK_CTR
+                /* Sample a rolling slice, including behind the camera. Never walk the
+                   whole dungeon per frame or queue distant rooms behind a portal. */
+                if (W.mode == MODE_INTERIOR && !v->local_map && s->nunb) {
+                    u32 i = W.room_cursor < s->nunb ? W.room_cursor : 0;
+                    for (u32 k = 0; k < s->nunb && k < 128 && st->room_ahead < 4; k++) {
+                        u32 j = i++;
+                        if (i == s->nunb) i = 0;
+                        if (s->sr[j] < 160.f || (hid && hid[s->ref_src[j]])) continue;
+                        if (rooms_on && s->ref_room && s->ref_room[j] && !(s->ref_room[j] & W.room_near)) continue;
+                        f32 x = s->sx[j]-cp.cam[0], y = s->sy[j]-cp.cam[1], z = s->sz[j]-cp.cam[2];
+                        f32 d2 = x*x+y*y+z*z, range = s->sr[j] + (rooms_on ? 1400.f : 768.f);
+                        if (d2 > range*range) continue;
+                        OskResMesh mesh = s->mesh_res[s->ref_mesh[j]];
+                        if (!mesh) continue;
+                        if (osk_res_mesh_gpu(mesh)) {
+                            if (st->room_mesh_count < 8) st->room_mesh[st->room_mesh_count++] = mesh;
+                            continue;
+                        }
+                        osk_res_touch_ahead(mesh, osk_res_priority(sqrtf(d2), s->sr[j], W.proj_scale, .25f));
+                        st->room_ahead++;
+                    }
+                    W.room_cursor = i;
+                }
+#endif
                 const u32 pv_bit = PV.bits ? pvs_cell_bit(s) : NONE;
                 const u8 *cat = fr_on ? we_cand(ci + 1) : NULL; /* 2 = pickable item (fLODFadeOutMultItems) */
                 const void *sv_cell = W.mode == MODE_EXTERIOR ? w_sunverts_cell(s->gx, s->gy) : NULL;
@@ -3902,14 +3948,27 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
                         if (wm_hidden(ref)) continue; /* T-INTROVIS: drawn where a script moved it */
                         if (ph_hidden(s, src_i)) continue; /* drawn where the physics put it (ph_emit) */
                         if (pr_hidden(s, src_i)) continue; /* drawn where its animation has it (pr_emit) */
+                        const f32 dx = s->sx[i] - cp.cam[0], dy = s->sy[i] - cp.cam[1], dz = s->sz[i] - cp.cam[2];
+#ifdef OSK_CTR
+                        const f32 edge = s->sr[i] + 640.f;
+                        const int structure = W.mode == MODE_INTERIOR && !v->local_map && s->sr[i] >= 160.f &&
+                                              dx*dx+dy*dy+dz*dz <= edge*edge;
+#endif
                         if (rooms_on && s->ref_room && s->ref_room[i] &&
                             !room_mask_visible_sphere(s->ref_room[i], s->sx[i], s->sy[i], s->sz[i], s->sr[i] + 16.0f)) {
-                            st->refs_culled_room++;
-                            continue;
+#ifdef OSK_CTR
+                            /* Keep nearby shells spanning room boundaries. Still honour
+                               the frustum, enable parents and explicit hidden state. */
+                            if (structure && (s->ref_room[i] & W.room_near)) st->room_close++;
+                            else
+#endif
+                            {
+                                st->refs_culled_room++;
+                                continue;
+                            }
                         }
                         const u32 mi = s->ref_mesh[i];
                         const OskResMesh m = s->mesh_res[mi];
-                        const f32 dx = s->sx[i] - cp.cam[0], dy = s->sy[i] - cp.cam[1], dz = s->sz[i] - cp.cam[2];
                         const f32 dist = sqrtf(dx * dx + dy * dy + dz * dz);
                         u8 fo_a = 0; /* range fade-out dither (0 = not fading out) */
                         f32 lt_enter = 0.f;
@@ -3951,7 +4010,10 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
                             }
                         }
                         const int pv_hid = pv_bit != NONE && pvs_hidden(pv_bit + src_i);
-                        const f32 rprio = osk_res_priority(dist, s->sr[i], W.proj_scale, 1.0f);
+                        f32 rprio = osk_res_priority(dist, s->sr[i], W.proj_scale, 1.0f);
+#ifdef OSK_CTR
+                        if (structure) rprio *= 2.f;
+#endif
                         const f32 *wm = ref->world;
                         const OskResSubmeshInfo *em_subs = NULL;
                         u32 em_n = 0, em_ds = OSK_RES_DRAW_NONE;
@@ -3963,6 +4025,9 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
                                                        OA.fill ? &em_has_bounds : NULL, &em_ds)
                                                  : 0;
                         u8 dither_a = 0;
+#ifdef OSK_CTR
+                        if (structure && m && !gpu && !pv_hid) st->room_waiting++;
+#endif
                         (void)lt_enter, (void)lt_out;
                         if (gpu) {
                             if (!pv_hid) late_trace(s, ref, i, mi, dist, lt_enter, lt_out);

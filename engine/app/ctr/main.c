@@ -24,6 +24,13 @@ bool npc111;
 static bool clouds_in_vram111;
 static bool vram111,depth111,horizon111,parallel111;
 static bool short112,order112,probe112;
+static bool cull114,particles114;
+static bool overlap118,attributes119,sort120,residency121;
+static u64 wait118;
+static unsigned late118;
+bool routing122;
+unsigned queries122,visited122;
+extern unsigned range_hits122,range_misses122;
 static unsigned earlyDraws111,staticJobs111,skinJobs111;
 static void options111(void) {
     if (gpu_probe107) return;
@@ -36,7 +43,17 @@ static void options111(void) {
     depth111=strchr(opts,'Z')!=NULL;
     horizon111=strchr(opts,'H')!=NULL;
     parallel111=strchr(opts,'P')!=NULL;
+    overlap118=strchr(opts,'T')!=NULL;
+    parallel111|=overlap118;
+    attributes119=strchr(opts,'K')!=NULL;
+    sort120=strchr(opts,'R')!=NULL;
+    residency121=strchr(opts,'M')!=NULL;
+    routing122=strchr(opts,'Q')!=NULL;
+    OSK_LOGI("CTR122 overlap %u attributes %u radix %u residency %u routing %u",
+             overlap118,attributes119,sort120,residency121,routing122);
     npc111=strchr(opts,'N')!=NULL;
+    cull114=strchr(opts,'C')!=NULL;
+    particles114=strchr(opts,'B')!=NULL;
     short112=strchr(opts,'S')!=NULL;
     order112=strchr(opts,'I')!=NULL;
     probe112=!strcmp(opts,"A") || !strcmp(opts,"A\n") || !strcmp(opts,"A\r\n");
@@ -288,11 +305,19 @@ static void simulate(void) {
     }
     helgen_probe95=option=='H' || cart_probe96;
     level_probe95=option=='K';
+    dungeon117=option=='I';
     exit_after_run93=mode && (option=='R' || option=='E' || option=='B' || option=='X' || option=='C' || option=='P' || dialogue_probe93);
-    if (helgen_probe95 || level_probe95 || solitude96) exit_after_run93=true;
+    if (helgen_probe95 || level_probe95 || solitude96 || dungeon117) exit_after_run93=true;
     if (!mode && getenv("CTR_BENCH")) option=*getenv("CTR_BENCH");
     if (mode) fclose(mode);
     options111();
+    if (cull114) flags109|=CULL109;
+    if (particles114) {
+        quality.ptc_emitters=160;
+        quality.ptc_max=2560; /* keep the existing PICA sprite and fill budgets */
+    }
+    OSK_LOGI("CTR114 cull %d emitters %u particles %u",cull114,
+             (unsigned)quality.ptc_emitters,(unsigned)quality.ptc_max);
     errno=0;
     if (!land_init()) {
         snprintf(msg,sizeof msg,"FAIL PICA %s errno %d",init_step,errno);
@@ -340,7 +365,7 @@ static void simulate(void) {
         detail_only=option=='B';
         bool short_run=option=='X' || option=='C' || option=='P' || dialogue_probe93 || level_probe95;
         bool new_game=fe93_was_interactive() && fe93_action()==FE93_ACT_PLAY;
-        play56(option=='R' || option=='E' || detail_only || short_run || solitude96,short_run,
+        play56(option=='R' || option=='E' || detail_only || short_run || solitude96 || dungeon117,short_run,
                cart_probe96 || new_game);
         osk_app_shutdown();
         memory("engine released");

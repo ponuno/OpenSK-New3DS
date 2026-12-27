@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 import re
 import os
+import shutil
 import sys
 
 import cache95
@@ -28,7 +29,10 @@ def arguments(parser):
 
 
 def voices(data, root):
-    if not all((root/"bin"/name).is_file() for name in ("ffmpeg.exe", "osk-audio.exe")):
+    if os.name != "nt":
+        if not shutil.which("ffmpeg") or not (root/"bin/osk-audio").is_file():
+            return [], "Requires FFmpeg and bin/osk-audio"
+    elif not all((root/"bin"/name).is_file() for name in ("ffmpeg.exe", "osk-audio.exe")):
         return [], "Requires bin/ffmpeg.exe and osk-audio.exe"
     archives = {p.name.lower() for p in data.glob("*") if p.is_file() and p.stat().st_size}
     if "skyrim - sounds.bsa" not in archives:
@@ -77,7 +81,8 @@ def probe():
     if not (data/"Skyrim.esm").is_file():
         raise ValueError("Select Skyrim LE Data")
     found, reason = voices(data, ROOT)
-    print("Text", *(lang for lang in TEXT_LANGUAGES if (data/"Strings"/f"Skyrim_{lang}.strings").is_file()))
+    strings = {p.name.lower() for p in (data/"Strings").glob("*") if p.is_file()}
+    print("Text", *(lang for lang in TEXT_LANGUAGES if f"Skyrim_{lang}.strings".lower() in strings))
     print("Voice", *found)
     print("Hint", reason)
     for profile in CAPS:
@@ -149,7 +154,9 @@ class Options:
 def convert(c, stages, args, vita):
     c.options95 = args
     os.environ["OSK_CTR_PROFILE"] = args.profile
-    c.ffmpeg = (Path(c.bin)/"ffmpeg.exe").as_posix()
+    c.ffmpeg = (Path(c.bin)/"ffmpeg.exe").as_posix() if os.name=="nt" else shutil.which("ffmpeg")
+    if not c.ffmpeg:
+        raise ValueError("Install FFmpeg and add it to PATH.")
     stages = list(stages)
     if not any(name == "world" for name, _ in stages):
         stages.append(("world", c.stage_full_world))

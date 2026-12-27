@@ -35,10 +35,13 @@ static bool wide93_failed, wide93_active;
 static bool wide93_log_pending;
 static unsigned wide93_frames, wide93_fallback_frames, wide93_switches;
 static aptHookCookie home93_cookie;
+static bool home115_suspended;
+static bool home116_bottom;
 static void home93_event(APT_HookType event, void *unused);
 extern void ctr_audio_power(APT_HookType event);
 
 static void wide93_init(void) {
+    home115_suspended=false;
     aptHook(&home93_cookie,home93_event,NULL);
     wide93_top = NULL;
     wide93_blit = NULL;
@@ -73,11 +76,47 @@ static void wide93_disable(void) {
     OSK_LOGI("CTR93 wide off: 400x240 target");
 }
 
+/* gfxInitDefault allocates two BGR8 buffers. consoleInit keeps those
+   allocations but uses just one RGB565 buffer. Present the unused bank
+   for HOME so both screens have the same capture format. The console's
+   original pointer and contents must survive the round trip. */
+static void home116_capture(bool enable) {
+    if (enable==home116_bottom || !gspHasGpuRight()) return;
+    if (enable) {
+        if (gfxGetScreenFormat(GFX_BOTTOM)!=GSP_RGB565_OES) return;
+        const u16 *src=(const void *)gfxGetFramebuffer(GFX_BOTTOM,GFX_LEFT,NULL,NULL);
+        gfxSetDoubleBuffering(GFX_BOTTOM,true);
+        gfxSetScreenFormat(GFX_BOTTOM,GSP_BGR8_OES);
+        u8 *dst=gfxGetFramebuffer(GFX_BOTTOM,GFX_LEFT,NULL,NULL);
+        for (unsigned i=0;i<320*240;i++) {
+            unsigned p=src[i];
+            dst[3*i]=(p&31)*255/31;
+            dst[3*i+1]=((p>>5)&63)*255/63;
+            dst[3*i+2]=(p>>11)*255/31;
+        }
+        GSPGPU_FlushDataCache(dst,320*240*3);
+    } else {
+        gfxSetScreenFormat(GFX_BOTTOM,GSP_RGB565_OES);
+    }
+    gfxScreenSwapBuffers(GFX_BOTTOM,false);
+    if (!enable) gfxSetDoubleBuffering(GFX_BOTTOM,false);
+    home116_bottom=enable;
+    for (int i=0;i<4 && gspIsPresentPending(GFX_BOTTOM);i++) gspWaitForVBlank();
+    OSK_LOGI("CTR116 HOME bottom format %d pending %d",gfxGetScreenFormat(GFX_BOTTOM),
+             gspIsPresentPending(GFX_BOTTOM));
+}
+
 /* APT captures a 400-column image after the suspend callbacks. Hand it
  * a normal RGB8 framebuffer, including the actual LCD mode change at VBlank.
  * The next game frame re-enables wide output using the user's setting. */
-static void home106_prepare(void) {
-    if (!aptIsActive()) return;
+static void home106_prepare(bool capture) {
+    /* aptWaitForWakeUp sets ACTIVE even on WAKEUP_CANCEL. In that case
+       HOME keeps GPU ownership and we never receive ONRESTORE. */
+    if (home115_suspended || !aptIsActive() || !gspHasGpuRight()) {
+        OSK_LOGI("CTR115 HOME skip display suspended %d active %d GPU %d closing %d",
+                 home115_suspended,aptIsActive(),gspHasGpuRight(),aptShouldClose());
+        return;
+    }
     bool wide=wide93_active;
     /* Relinking drains the GX queue even on a slow frame. A VBlank by
        itself doesn't guarantee that the display transfer has finished. */
@@ -98,6 +137,7 @@ static void home106_prepare(void) {
             for (int i=0;i<4 && gspIsPresentPending(GFX_TOP);i++) gspWaitForVBlank();
         }
     }
+    if (capture) home116_capture(true);
     GSPGPU_CaptureInfo info={0};
     Result rc=GSPGPU_ImportDisplayCaptureInfo(&info);
     OSK_LOGI("CTR106 HOME GSP %08lx format %lx/%lx stride %lu/%lu pending %d SYSTEM free %lu KiB",
@@ -108,9 +148,16 @@ static void home106_prepare(void) {
 }
 static void home93_event(APT_HookType event, void *unused) {
     (void)unused;
+    extern void ctr_files_home124(bool suspended);
+    if (event==APTHOOK_ONRESTORE) ctr_files_home124(false);
     ctr_audio_power(event);
     if (event!=APTHOOK_ONSUSPEND && event!=APTHOOK_ONRESTORE) return;
-    if (event==APTHOOK_ONSUSPEND) home106_prepare();
+    if (event==APTHOOK_ONSUSPEND) {
+        ctr_files_home124(true);
+        home106_prepare(true);
+    }
+    else home116_capture(false);
+    home115_suspended=event==APTHOOK_ONSUSPEND;
     OSK_LOGI("CTR93 HOME %s wide %d",event==APTHOOK_ONSUSPEND?"suspend":"restore",(int)gfxIsWide());
     osk_log_flush();
 }

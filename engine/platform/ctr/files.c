@@ -44,6 +44,7 @@ static Slot s_slot[MAX_FILES];
 static u32 s_open_count, s_clock;
 static LightLock s_lock;
 static bool s_lock_ready;
+static bool home124;
 
 static void lock(void) { LightLock_Lock(&s_lock); }
 static void unlock(void) { LightLock_Unlock(&s_lock); }
@@ -54,6 +55,20 @@ static void slot_shut(Slot *s) {
     FSFILE_Close(s->fd);
     s->fd=0;
     s_open_count--;
+}
+
+/* Keep logical slots and offsets intact. Readers already in FSFILE_Read
+ * release their own handle when the last user returns. Never touch writers. */
+void ctr_files_home124(bool suspended) {
+    if (!s_lock_ready) return;
+    lock();
+    home124=suspended;
+    unsigned before=s_open_count;
+    if (suspended) for (unsigned i=0;i<MAX_FILES;i++)
+        if (!s_slot[i].users) slot_shut(&s_slot[i]);
+    unsigned after=s_open_count;
+    unlock();
+    OSK_LOGI("CTR124 HOME FS %s handles %u -> %u",suspended?"suspend":"restore",before,after);
 }
 
 /* (locked) A real file for the slot: nonzero handle, or 0 on error. */
@@ -109,6 +124,7 @@ OskResult osk_file_open(OskFile *f,const char *path) {
             OSK_LOGE("CTR91 FS %s result %08lx",path,(unsigned long)r);
         return R_SUMMARY(r)==RS_NOTFOUND?OSK_ERR_NOT_FOUND:OSK_ERR_IO;
     }
+    if (home124) slot_shut(s);
     unlock();
     f->fd=(intptr_t)(s-s_slot)+1;
     f->size=size;
@@ -153,6 +169,7 @@ s64 osk_file_read_at(OskFile *f,u64 offset,void *dst,size_t size) {
     }
     lock();
     s->users--;
+    if (home124 && !s->users) slot_shut(s);
     unlock();
     if (result<0) {
         atomic_fetch_add(&errors,1);

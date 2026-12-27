@@ -372,6 +372,7 @@ static int saves93_apply_image(const void *data, u32 size, const char *what) {
     }
     OskSaveImage img;
     if (osk_save_parse(data, size, &img) == OSK_OK) osk_ui_map_read_chunk(&img);
+    title123_start(false);
     osk_ui_open(OSK_UI_NONE);
     osk_app_pause(0);
     saves93.played = 1;
@@ -571,6 +572,7 @@ static int saves93_event(OskUiEvent ev, const OskUiContext *c) {
         {
             const int intro = !saves93_file_present(SAVES93_ROOT "riverwood_start.txt");
             osk_app_new_game(intro);
+            title123_start(intro);
             osk_stats_reset();
             saves93.played = 1;
             osk_app_set_player_look(NULL);

@@ -259,6 +259,10 @@ typedef struct OskWorldStats {
     u32 ext_failures;         /* OSKX payloads missing/invalid although the cell flags announced one */
     u32 rooms_visible, rooms_total; /* interior room/portal culling (last build_draws, 0 when unused) */
     u32 refs_culled_room;
+#ifdef OSK_CTR
+    u32 room_ahead, room_close, room_waiting; /* speculative touches, seam exceptions, missing nearby structure */
+    u32 room_mesh_count, room_mesh[8]; /* resource handles, never pointers into the streaming cache */
+#endif
     u32 refs_culled_range;    /* T-FADERANGE: exterior refs beyond their Skyrim fade range (cfg.fade_range) */
     u32 refs_range_fading;    /* T-FADERANGE: refs scaling in after coming back inside their range */
     /* O1 static batches (last build_draws, except the two totals) */

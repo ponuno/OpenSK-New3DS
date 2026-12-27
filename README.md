@@ -52,11 +52,13 @@ Use simple paths with Latin characters for the game, converter, and output folde
 5. Select a separate **output folder** and start the conversion. Conversion can take a while; keep the window open and check that enough disk space is free.
 6. Wait for completion. The output folder will contain **`OpenSK`** and **`OpenSK.sha256`**.
 
+All three profiles build `maps110.bin` automatically. The converter keeps textures used by the CPU and those that lose too much detail in their original format. Copy `maps58.bin` and `maps58.idx` too. To compare with uncompressed textures, close the game and move `maps110.bin` off the card.
+
 > [!TIP]
 > The text language is selected in the converter. Menu and HUD language can be changed in the game settings. If your Skyrim copy does not contain the selected language, the converter reports it in `conversion.log`.
 
 > [!WARNING]
-> Do not mix files from different converter runs or versions. Always copy the complete `OpenSK` folder together with `OpenSK.sha256`. Do not copy the Skyrim `Data` folder into it.
+> Copy the complete `OpenSK` folder from one conversion. Keep `OpenSK.sha256` next to it on your PC for verification. Do not copy the Skyrim `Data` folder to the card.
 
 ### 3. Copy the output to the SD card
 
@@ -66,7 +68,7 @@ Create `3ds/OpenSK/` at the root of the SD card and copy the **contents** of the
 SD card/
 └── 3ds/
     └── OpenSK/
-        ├── OpenSK.sha256
+        ├── maps110.bin
         ├── language93.txt
         ├── worlds.osk
         ├── world_tamriel.osk
@@ -140,7 +142,7 @@ The **top screen** shows the game world. The **lower touchscreen** is used for t
 | Converter stops or reports errors | Check free disk space, Latin paths, and the presence of `Skyrim.esm` + `Update.esm`. Open `conversion.log` in the output folder for the failed step. |
 | Low FPS in a city or on the cart | Try the `Performance` profile, turn off Wide Mode, or reduce effects in settings. Performance depends on the scene and console revision. |
 | A save will not load | Do not mix data from different versions. Restore `saves/` from a backup and check free space on the SD card. |
-| 3DS Recorder does not start | Recording requires 178 MB mode. Start recording after the game has launched rather than only at console boot. |
+| 3DS Recorder stops when OpenSK starts | In Luma3DS, enable **Enable loading external FIRMs and modules** and **Enable game patching**. In Recorder, enable [Launch On Startup](https://github.com/BolgarMaxym97/3ds-recorder/blob/main/docs/guide.md#launch-on-startup), restart the console, then press **R + SELECT** inside OpenSK. Tested on New 3DS XL with Recorder 2.3.0. |
 
 ## Developer reference
 

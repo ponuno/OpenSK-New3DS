@@ -1038,6 +1038,7 @@ static bool fe93_automated_run(void) {
     if (skip && *skip && strcmp(skip, "0")) return true;
     if (getenv("CTR_BENCH")) return true;
     int c = fe93_mode_file();
+    if (c=='I') return true; /* dungeon streaming probe */
     /* Existing automated modes (logic 'T', replay 'R', early 'E', baseline 'B')
      * stay headless. Any other value (e.g. 'M') keeps the menu up so a replay
      * can drive it; simulate() then takes the normal play path. */

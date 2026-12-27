@@ -10,15 +10,16 @@ import shutil
 from verify95 import WORKERS, copy_sha, sha, sha_many, write, report
 
 
-VERSIONS = dict(core=1, motion=2, actors=1, effects=1, maps=2, ui=6,
+VERSIONS = dict(core=1, motion=2, actors=1, effects=1, maps=2, ui=6, etc1=1,
                 world=1, textures=1, voices=1, skin95=1, light95=1, fx95=1, audio=1)
 DEPENDENCIES = dict(actors=("core", "motion"), effects=("actors", "motion"),
+                    etc1=("maps", "skin95", "effects", "ui", "textures", "light95"),
                     world=("core", "motion", "actors", "effects"),
                     textures=("world",), maps=("world", "effects"),
                     ui=("core", "maps", "actors"), voices=("core",),
                     skin95=("motion", "actors"), light95=("world",), fx95=("maps", "effects"),
                     audio=("core",))
-FORMAT_GROUPS = dict(core="records questai env doors", motion="anims horses werewolf killmoves tails player chargen",
+FORMAT_GROUPS = dict(etc1="", core="records questai env doors", motion="anims horses werewolf killmoves tails player chargen",
                      actors="actors", effects="effects", maps="worldmap", ui="ui",
                      world="world world2 meshes waters lodblk collision physics navmesh scripts worldmap",
                      textures="meshes", voices="audio voices", skin95="player actors",
@@ -78,7 +79,7 @@ def sources(data, root, need_voice=True):
     for folder in ("lists", "scripts"):
         for path in (root/folder).rglob("*"):
             if (path.is_file() and "__pycache__" not in path.parts
-                    and path.name not in ("skin95.py", "fx95.py")):
+                    and path.name not in ("skin95.py", "fx95.py", "maps110.py")):
                 jobs.append(("package/"+path.relative_to(root).as_posix(), common, path))
     # Keep the same content digests; hashing independent files in parallel only
     # shortens the wait before the first stage starts.
@@ -212,6 +213,8 @@ def run(converter, stages, options, formats):
             inputs.append(options.profile)
         if name in ("skin95", "fx95"):
             inputs.append(sha(Path(__file__).with_name(name+".py")))
+        if name == "etc1":
+            inputs.append(sha(Path(__file__).with_name("maps110.py")))
         if name == "fx95":
             import fx95
             inputs.append(fx95.STAGE_FORMAT)

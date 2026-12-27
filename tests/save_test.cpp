@@ -353,8 +353,15 @@ static void worker_tests(const std::string &dir) {
     wait_io();
     CHECK(osk_save_io_slot(1)->corrupt && !osk_save_io_slot(1)->valid);
     // settings file slot is not listed by scans
+    // An external repair should only appear on an explicit refresh, not on
+    // every unrelated write. A full scan must still detect it afterwards.
+    CHECK_EQ(osk_savefs_write(p1.c_str(), img.data(), n), OSK_OK);
     CHECK_EQ(osk_save_io_write(OSK_SAVE_SLOT_SETTINGS, img.data(), n), OSK_OK);
     wait_io();
+    CHECK(osk_save_io_slot(1)->corrupt);
+    CHECK_EQ(osk_save_io_scan(), OSK_OK);
+    wait_io();
+    CHECK(osk_save_io_slot(1)->valid && !osk_save_io_slot(1)->corrupt);
     struct stat st;
     CHECK(stat((dir + "settings.oss").c_str(), &st) == 0);
     for (int slot = 0; slot <= OSK_SAVE_SLOT_SETTINGS; slot++) {

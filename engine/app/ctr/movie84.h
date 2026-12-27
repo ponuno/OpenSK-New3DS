@@ -172,11 +172,12 @@ static int image84(const SwfImage *im) {
             continue;
         }
         /* Movie uploads run after the GPU fence. Keep the current scene pinned. */
-        unsigned old=0;
-        for (unsigned j=1;j<map_count;j++)
+        unsigned old=residency121?victim121(true):0;
+        if (!residency121) for (unsigned j=1;j<map_count;j++)
             if (maps[j].tex.data && maps[j].stamp!=epoch &&
                 (!old || maps[j].stamp<maps[old].stamp)) old=j;
         if (old) {
+            loaded121[old>>5]&=~(1u<<(old&31));
             resident_bytes-=map_size96(&maps[old].tex);
             C3D_TexDelete(&maps[old].tex);
             maps[old].tex=(C3D_Tex){0};

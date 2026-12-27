@@ -25,6 +25,7 @@
 #include "core/log.h"
 #include "core/math.h"
 #include "core/profile.h"
+#include <stdbool.h>
 
 #define AI_EVAL_PERIOD 0.5f
 #define AI_EVALS_PER_UPDATE 8
@@ -268,6 +269,31 @@ typedef struct { const void *tab; DrSpace from, to, hop; u32 egen; u8 ok; } DrCa
 static DrNode g_dr_nodes[DR_HASH];
 static DrCache g_dr_cache[DR_CACHE];
 static u32 g_dr_next;
+#ifdef OSK_CTR
+extern bool routing122;
+extern unsigned queries122,visited122;
+/* Immutable door rows only. Preserve file order for equal distances and
+ * re-evaluate enable parents and the current destination on every query. */
+static const OskRecDoor *indexed122;
+static u16 heads122[1024],next122[16384];
+static unsigned bucket122(u32 world,u32 cell) {
+    return ((cell ? cell : world)*2654435761u)>>22;
+}
+static bool index_doors122(const OskRecDoor *rows,u32 count) {
+    if (!routing122 || count>OSK_ARRAY_COUNT(next122)) return false;
+    if (indexed122!=rows) {
+        memset(heads122,0,sizeof heads122);
+        for (u32 j=count;j--;) {
+            unsigned b=bucket122(rows[j].world,rows[j].cell);
+            next122[j]=heads122[b];
+            heads122[b]=(u16)(j+1);
+        }
+        indexed122=rows;
+    }
+    queries122++;
+    return true;
+}
+#endif
 static DrSpace dr_space(u32 w, u32 c) { DrSpace s = {c ? 0u : w, c}; return s; }
 static int dr_eq(DrSpace a, DrSpace b) { return a.w == b.w && a.c == b.c; }
 static DrNode *dr_slot(DrSpace s, int add) {
@@ -350,7 +376,13 @@ static const OskRecDoor *door_toward(const OskQuestSys *qs, u32 w, u32 c, const 
     u32 bf = 0, af = 0;
     const f32 px = pos[0], py = pos[1];
     const int ends = goal && have_hop && dr_eq(hop, dr_space(tw, tc));
+#ifdef OSK_CTR
+    const bool indexed=index_doors122(rows,h->count);
+    for (u32 i=indexed ? heads122[bucket122(w,c)]-1u : 0; i<h->count; i=indexed ? next122[i]-1u : i+1) {
+        if (indexed) visited122++;
+#else
     for (u32 i = 0; i < h->count; i++) {
+#endif
         const OskRecDoor *d = &rows[i];
         if (c ? d->cell != c : (d->cell || d->world != w)) continue;
         /* Check destination BEFORE distance and BEFORE osk_quest_ref_disabled: eliminates >99.9% of Tamriel's ~3000 doors! */
@@ -3688,7 +3720,15 @@ static int tcell_cmp(const AiTrigCell *a, u32 space, s16 gx, s16 gy) {
     if (a->gy != gy) return a->gy < gy ? -1 : 1;
     return 0;
 }
+#ifdef OSK_CTR
+typedef struct { const OskQuestSys *owner; u32 space,first,count; s16 x,y; } TriggerRange122;
+static TriggerRange122 ranges122[64];
+unsigned range_hits122,range_misses122;
+#endif
 static void trig_grid_build(OskQuestSys *qs) {
+#ifdef OSK_CTR
+    memset(ranges122,0,sizeof ranges122);
+#endif
     qs->ntrig_grid = 0;
     if (!qs->t.trig) return;
     const OskRecTableHeader *h = th(qs->t.trig);
@@ -3721,6 +3761,17 @@ static void trig_grid_build(OskQuestSys *qs) {
 }
 /* Rows of the grid cell (space, gx, gy): [*first, *first + return) */
 static u32 trig_grid_find(const OskQuestSys *qs, u32 space, s16 gx, s16 gy, u32 *first) {
+#ifdef OSK_CTR
+    /* Only the immutable row interval is shared. Each actor still runs
+       its own segment, keyword, enabled-state and enter/leave tests. */
+    u32 key=space ^ ((u32)(u16)gx<<16) ^ (u16)gy;
+    TriggerRange122 *range=&ranges122[(key*2654435761u)>>26];
+    if (routing122 && range->owner==qs && range->space==space && range->x==gx && range->y==gy) {
+        range_hits122++;
+        *first=range->first;
+        return range->count;
+    }
+#endif
     u32 lo = 0, hi = qs->ntrig_grid;
     while (lo < hi) {
         u32 m = (lo + hi) / 2;
@@ -3728,6 +3779,12 @@ static u32 trig_grid_find(const OskQuestSys *qs, u32 space, s16 gx, s16 gy, u32 
     }
     u32 n = 0;
     while (lo + n < qs->ntrig_grid && !tcell_cmp(&qs->trig_grid[lo + n], space, gx, gy)) n++;
+#ifdef OSK_CTR
+    if (routing122) {
+        *range=(TriggerRange122){qs,space,lo,n,gx,gy};
+        range_misses122++;
+    }
+#endif
     *first = lo;
     return n;
 }
@@ -8086,6 +8143,11 @@ void osk_q_ai_init(OskQuestSys *qs) {
 }
 
 void osk_q_ai_reset(OskQuestSys *qs) {
+#ifdef OSK_CTR
+    indexed122=NULL;
+    memset(ranges122,0,sizeof ranges122);
+    memset(g_dr_cache,0,sizeof g_dr_cache);
+#endif
     memset(qs->ai, 0, sizeof qs->ai);
     memset(qs->ai_ref, 0, sizeof qs->ai_ref);
     memset(qs->ai_hash, 0, sizeof qs->ai_hash);

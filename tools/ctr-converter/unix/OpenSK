@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+python=${PYTHON:-python3}
+export PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1
+case "${1:-}" in
+    --verify) shift; exec "$python" "$root/scripts/verify95.py" "$@" ;;
+    --help|-h) exec "$python" "$root/scripts/portable93.py" --help ;;
+esac
+command -v ffmpeg >/dev/null || { echo "Install FFmpeg first (see README.md)." >&2; exit 1; }
+if [ ! -x "$root/bin/osk-ctr" ] || ! "$root/bin/osk-skin95" 2>&1 | grep -qi usage || [ "${1:-}" = --build ]; then
+    cmake -S "$root/src" -B "$root/.build" -DCMAKE_BUILD_TYPE=Release
+    cmake --build "$root/.build" --parallel "${JOBS:-4}"
+    cmake --install "$root/.build" --prefix "$root"
+    if [ "${1:-}" = --build ]; then exit 0; fi
+fi
+if [ ! -f "$root/.venv/.ready" ]; then
+    "$python" -c 'import sys; assert sys.version_info >= (3,11), "Python 3.11+ required"'
+    "$python" -m venv "$root/.venv" || {
+        "$python" -m venv --without-pip "$root/.venv"
+        "$python" -m pip --python "$root/.venv" install pip
+    }
+    "$root/.venv/bin/python" -m pip install --only-binary=:all: numpy pillow etcpak==0.9.15 texture2ddecoder==1.0.6
+    touch "$root/.venv/.ready"
+fi
+case "${1:-}" in
+    '') exec "$root/.venv/bin/python" "$root/scripts/gui.py" ;;
+    --probe) shift; exec "$root/.venv/bin/python" "$root/scripts/options95.py" "$@" ;;
+    *) exec "$root/.venv/bin/python" "$root/scripts/portable93.py" "$@" ;;
+esac

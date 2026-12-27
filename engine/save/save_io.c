@@ -31,6 +31,7 @@ static struct {
     OskSaveIoResult res;
     OskSaveSlotInfo slots[OSK_SAVE_TOTAL_SLOTS];
     OskSaveSlotInfo slots_work[OSK_SAVE_TOTAL_SLOTS];
+    int scanned;
 } IO;
 
 const char *osk_save_io_dir(void) { return IO.dir; }
@@ -43,8 +44,11 @@ void osk_save_slot_path(int slot, char *out, size_t cap) {
     else snprintf(out, cap, "%sslot%d.oss", IO.dir, slot);
 }
 
-static void scan_slots(void) {
-    for (int s = 0; s < OSK_SAVE_TOTAL_SLOTS; s++) {
+static void scan_slots(int changed) {
+    /* Only the worker mutates slots_work. A missing slot takes three opens
+     * (main, tmp, bak); repeat the full search only for explicit refreshes. */
+    int full = !IO.scanned || changed < 0;
+    for (int s = full ? 0 : changed; s < OSK_SAVE_TOTAL_SLOTS; s++) {
         char path[320];
         OskSaveSlotInfo *si = &IO.slots_work[s];
         memset(si, 0, sizeof *si);
@@ -57,7 +61,9 @@ static void scan_slots(void) {
             memset(&si->hdr, 0, sizeof si->hdr);
             if (r != OSK_ERR_NOT_FOUND) si->corrupt = 1;
         }
+        if (!full) break;
     }
+    IO.scanned = 1;
 }
 
 static int worker(void *arg) {
@@ -76,7 +82,12 @@ static int worker(void *arg) {
         case OSK_SAVE_OP_WRITE:
             r.result = osk_save_write_file(path, IO.wbuf, IO.wsize);
             r.size = IO.wsize;
-            scan_slots();
+            {
+                u64 written = osk_time_us();
+                scan_slots(IO.slot); /* settings is outside the visible slot range */
+                OSK_LOGI("save: slot %d write+verify+replace %u us, index %u us", IO.slot,
+                         (unsigned)(written - t0), (unsigned)(osk_time_us() - written));
+            }
             break;
         case OSK_SAVE_OP_READ: {
             const u64 want = osk_save_file_size(path);
@@ -91,11 +102,11 @@ static int worker(void *arg) {
         }
         case OSK_SAVE_OP_DELETE:
             r.result = osk_save_remove_file(path);
-            scan_slots();
+            scan_slots(IO.slot);
             break;
         case OSK_SAVE_OP_SCAN:
         default:
-            scan_slots();
+            scan_slots(-1);
             r.result = OSK_OK;
             break;
         }
