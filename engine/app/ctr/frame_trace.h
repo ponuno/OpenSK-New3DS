@@ -73,6 +73,47 @@ static void trace_frame(u64 begin,u64 app,u64 prof,u64 render,u64 pace,u64 model
     };
     _Static_assert(sizeof row==TRACE_COLS*sizeof(u32),"trace schema");
     trace_store(&trace_rows[trace_count++%TRACE_ROWS],row);
+    /* Report the worst continuous gameplay interval in each 100-frame
+       block. Keep diagnostics in the normal text log, without SD writes
+       from the model thread. IO, queue and join overlap the main phases. */
+    if (profile144) {
+        static unsigned frames,over33,over50,peak[TRACE_COLS],built,moved,land;
+        static u64 join,compact;
+        static unsigned peakBuilt,peakMoved,peakLand,peakJoin,peakCompact;
+        static unsigned peak155[8],ram155,sd155;
+        static u64 terrain155;
+        if (drawn && previous139 && begin-previous139<SYSCLOCK_ARM11/2 && row[3]<50000) {
+            ram155+=cost155.ram;
+            sd155+=cost155.reads;
+            terrain155+=cost155.terrain;
+            over33+=row[2]>33333;
+            over50+=row[2]>50000;
+            if (row[2]>peak[2]) {
+                memcpy(peak,row,sizeof peak);
+                peakBuilt=built_vertices-built;
+                peakMoved=arena154.moved-moved;
+                peakLand=land_builds-land;
+                peakJoin=trace_us(stat149.join-join);
+                peakCompact=trace_us(arena154.ticks-compact);
+                unsigned detail[]={trace_us(cost155.exterior),trace_us(cost155.terrain),
+                    trace_us(cost155.seams),trace_us(cost155.actors),trace_us(cost155.output),
+                    trace_us(cost155.sd),cost155.ram,cost155.reads};
+                memcpy(peak155,detail,sizeof detail);
+            }
+            if (++frames==100) {
+                OSK_LOGI("CTR154 over33 %u over50 %u peak %u frame %u outer %u app %u prepare %u render %u models %u queue %u join %u io %u reads %u built %u moved %u compact %u land %u",
+                    over33,over50,peak[2],peak[0],peak[3],peak[4],peak[5],peak[6],peak[12],
+                    peak[10],peakJoin,peak[14],peak[15],peakBuilt,peakMoved,peakCompact,peakLand);
+                OSK_LOGI("CTR155 frame %u exterior %u terrain %u seams %u actors_fx %u output %u sd_us %u ram %u reads %u | window ram %u reads %u terrain_us %u",
+                    peak[0],peak155[0],peak155[1],peak155[2],peak155[3],peak155[4],
+                    peak155[5],peak155[6],peak155[7],ram155,sd155,(unsigned)trace_us(terrain155));
+                ram155=sd155=terrain155=0;
+                frames=over33=over50=peak[2]=0;
+            }
+        }
+        built=built_vertices; moved=arena154.moved; land=land_builds;
+        join=stat149.join; compact=arena154.ticks;
+    }
     if (drawn) {
         trace_slow+=row[2]>60000;
         if (row[2]>trace_peak) trace_peak=row[2];

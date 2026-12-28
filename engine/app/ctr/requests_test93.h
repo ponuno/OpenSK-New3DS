@@ -138,7 +138,22 @@ static bool requests93_test_lock(bool interactive) {
             break;
         }
         menu84(held, down, NULL);
-        if (!captured && loaded_frames84 >= 8) {
+        if (!captured && loaded_frames84 >= 50) {
+            if (level_probe95) {
+                for (int i=0;i<32;i++) { menu84(0,0,NULL); pace_30(); }
+                for (int side=0;side<2;side++) {
+                    for (int i=0;i<(side?112:57);i++) {
+                        menu84(side?KEY_DRIGHT:KEY_DLEFT,0,NULL);
+                        pace_30();
+                    }
+                    OskUiLockPose pose;
+                    osk_ui_lock_pose(&pose);
+                    OSK_LOGI("CTR95 lock angle %.1f",pose.pick);
+                    if ((side?pose.pick:-pose.pick)<89 || !triangles86 ||
+                        !land_capture(side?"sdmc:/lock-right.bgr":"sdmc:/lock-left.bgr")) return false;
+                }
+                for (int i=0;i<54;i++) { menu84(KEY_DLEFT,0,NULL); pace_30(); }
+            }
             if (!land_capture("sdmc:/lock93.bgr")) return false;
             show83("sdmc:/lock93.raw");
             captured = true;
@@ -262,6 +277,10 @@ static bool requests93_test_container(void) {
         return false;
     }
     OskInventory *c = osk_loot_open(ref, base, OSK_CONT_KIND_CONTAINER);
+    if (level_probe95 && c) {
+        osk_inv_add(c,0x00012eb7u,1,0); /* iron sword */
+        osk_inv_add(c,0x0001397eu,3,0); /* iron dagger */
+    }
     if (!c || !c->n || !osk_ui_open_container(ref, base, OSK_CONT_KIND_CONTAINER, 0, "Test Chest", 0.f)) {
         OSK_LOGI("CTR93 request container FAIL open");
         return false;
@@ -271,8 +290,21 @@ static bool requests93_test_container(void) {
         OSK_LOGI("CTR93 request container FAIL movie");
         return false;
     }
+    for (int i=0;i<20;i++) { menu84(0,0,NULL); pace_30(); }
     if (!land_capture("sdmc:/container93.bgr")) return false;
     show83("sdmc:/container93.raw");
+    if (level_probe95) {
+        u32 first=osk_ui_swf_item();
+        OSK_LOGI("CTR95 loot %08lx triangles %u mapped %u",(unsigned long)first,triangles86,mapped86);
+        if (!first || !triangles86 || !mapped86 || !*card.name) return false;
+        menu84(KEY_DDOWN,KEY_DDOWN,NULL);
+        for (int i=0;i<24;i++) { menu84(0,0,NULL); pace_30(); }
+        OSK_LOGI("CTR95 loot %08lx triangles %u mapped %u",(unsigned long)osk_ui_swf_item(),triangles86,mapped86);
+        if (!land_capture("sdmc:/loot-next.bgr")) return false;
+        show83("sdmc:/loot-next.raw");
+        if (!osk_ui_swf_item() || first==osk_ui_swf_item() || !triangles86 || !mapped86 || !*card.name) return false;
+        for (int i=0;i<3;i++) if (*card.stats[i] && !*card.values[i]) return false;
+    }
     OskInventory *p = osk_inv_player();
     const u32 form = c->s[0].form;
     const s32 before_c = osk_inv_count(c, form), before_p = osk_inv_count(p, form);

@@ -33,7 +33,7 @@ static void account(u64 start,u32 bytes,bool open) {
  * MAX_OPEN slots hold a real FS handle and the least recently read idle
  * slot gives its handle up.  This mirrors the Vita file multiplexer. */
 #define MAX_FILES 128
-#define MAX_OPEN 12
+#define MAX_OPEN 10 /* reserve two more FS handles for stdio and save transactions */
 typedef struct Slot {
     char path[256];
     Handle fd;      /* 0: not open just now */
@@ -71,18 +71,29 @@ void ctr_files_home124(bool suspended) {
     OSK_LOGI("CTR124 HOME FS %s handles %u -> %u",suspended?"suspend":"restore",before,after);
 }
 
+static bool evict153(void) {
+    Slot *old=NULL;
+    for (u32 i=0;i<MAX_FILES;i++)
+        if (s_slot[i].fd && !s_slot[i].users &&
+            (!old || s_slot[i].last<old->last)) old=&s_slot[i];
+    if (!old) return false;
+    slot_shut(old);
+    return true;
+}
+unsigned ctr_trim153(void) {
+    if (!s_lock_ready) return 0;
+    lock();
+    unsigned before=s_open_count;
+    while (s_open_count>6 && evict153()) {}
+    unsigned released=before-s_open_count;
+    unlock();
+    return released;
+}
 /* (locked) A real file for the slot: nonzero handle, or 0 on error. */
 static Handle slot_open(Slot *s, Result *err) {
     s->last=++s_clock;
     if (s->fd) { if (err) *err=0; return s->fd; }
-    if (s_open_count>=MAX_OPEN) {
-        Slot *old=NULL;
-        for (u32 i=0;i<MAX_FILES;i++)
-            if (s_slot[i].path[0] && s_slot[i].fd && !s_slot[i].users &&
-                (!old || s_slot[i].last<old->last)) old=&s_slot[i];
-        if (old) slot_shut(old);
-        else { if (err) *err=-1; return 0; }
-    }
+    if (s_open_count>=MAX_OPEN && !evict153()) { if (err) *err=-1; return 0; }
     Handle h=0;
     Result r=FSUSER_OpenFileDirectly(&h,ARCHIVE_SDMC,fsMakePath(PATH_EMPTY,""),
                                      fsMakePath(PATH_ASCII,s->path+5),FS_OPEN_READ,0);
@@ -173,7 +184,7 @@ s64 osk_file_read_at(OskFile *f,u64 offset,void *dst,size_t size) {
     unlock();
     if (result<0) {
         atomic_fetch_add(&errors,1);
-        OSK_LOGE("CTR91 FS read error %s offset %llu size %u",s->path,(unsigned long long)offset,(unsigned)size);
+        OSK_LOGE("CTR91 FS read error %s offset %llu size %u open %08lx",s->path,(unsigned long long)offset,(unsigned)size,(unsigned long)err);
     }
     account(start,result>0?(u32)result:0,false);
     return result;
@@ -199,7 +210,16 @@ int osk_os_file_create(const char *path) {
     for (char *p=tmp;*p;++p) if (*p=='/' && p>tmp && p[-1]!=':') {
         *p=0; mkdir(tmp,0777); *p='/';
     }
-    return open(path,O_CREAT|O_TRUNC|O_WRONLY,0666);
+    int fd=open(path,O_CREAT|O_TRUNC|O_WRONLY,0666);
+    if (fd<0 && errno!=ENOSPC) {
+        int first=errno;
+        unsigned released=ctr_trim153();
+        fd=open(path,O_CREAT|O_TRUNC|O_WRONLY,0666);
+        int last=fd<0?errno:0;
+        OSK_LOGW("CTR153 create %s errno %d released %u retry %d",path,first,released,last);
+        errno=last;
+    }
+    return fd;
 }
 int osk_os_file_write(int fd,const void *data,u32 size) {
     for (u32 n=0;n<size;) {
@@ -233,8 +253,15 @@ OskResult osk_savefs_write(const char *path,const void *data,u32 size) {
         if (written<=0) { r=errno==ENOSPC?OSK_ERR_NOMEM:OSK_ERR_IO; break; }
         n+=written;
     }
-    if (r==OSK_OK && fsync(fd)) r=OSK_ERR_IO;
-    if (close(fd) && r==OSK_OK) r=OSK_ERR_IO;
+    if (r!=OSK_OK) OSK_LOGE("CTR153 write %s errno %d",path,errno);
+    if (r==OSK_OK && fsync(fd)) {
+        OSK_LOGE("CTR153 sync %s errno %d",path,errno);
+        r=OSK_ERR_IO;
+    }
+    if (close(fd) && r==OSK_OK) {
+        OSK_LOGE("CTR153 close %s errno %d",path,errno);
+        r=OSK_ERR_IO;
+    }
     return r;
 }
 u64 osk_savefs_now(void) { return time(NULL); }

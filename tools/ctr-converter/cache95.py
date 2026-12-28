@@ -10,23 +10,25 @@ import shutil
 from verify95 import WORKERS, copy_sha, sha, sha_many, write, report
 
 
-VERSIONS = dict(core=1, motion=2, actors=1, effects=1, maps=2, ui=6, etc1=1,
-                world=1, textures=1, voices=1, skin95=1, light95=1, fx95=1, audio=1)
-DEPENDENCIES = dict(actors=("core", "motion"), effects=("actors", "motion"),
+VERSIONS = dict(core=1, motion=2, actors=1, effects=1, maps=2, ui=6, etc1=1, probes168=1,
+                world=1, textures=1, voices=1, skin95=1, light95=1, fx95=1, audio=1, pvs=2, spatial=1, buried167=1)
+DEPENDENCIES = dict(actors=("core", "motion"), effects=("actors", "motion"), probes168=("world",),
                     etc1=("maps", "skin95", "effects", "ui", "textures", "light95"),
                     world=("core", "motion", "actors", "effects"),
                     textures=("world",), maps=("world", "effects"),
                     ui=("core", "maps", "actors"), voices=("core",),
                     skin95=("motion", "actors"), light95=("world",), fx95=("maps", "effects"),
-                    audio=("core",))
+                    audio=("core",), pvs=("world", "light95"), spatial=("maps", "light95"), buried167=("world","light95"))
 FORMAT_GROUPS = dict(etc1="", core="records questai env doors", motion="anims horses werewolf killmoves tails player chargen",
-                     actors="actors", effects="effects", maps="worldmap", ui="ui",
+                      actors="actors", effects="effects", maps="worldmap", ui="ui", probes168="world",
                      world="world world2 meshes waters lodblk collision physics navmesh scripts worldmap",
                      textures="meshes", voices="audio voices", skin95="player actors",
-                     light95="world world2 meshes", fx95="effects", audio="audio")
+                     light95="world world2 meshes", fx95="effects", audio="audio", pvs="pvs", spatial="meshes", buried167="world meshes")
 # Replacements can have the same size and timestamp as the base archives.
 OVERLAYS = {
-    "skin95": ("actors.osk", "actors_npc.osk", "player_skin.osk", "bows.osk"),
+    "buried167": ("world_tamriel_batched.osk",),
+    "spatial": ("meshes.osk", "maps58.idx", "maps58.bin"),
+    "skin95": ("actors.osk", "actors_npc.osk", "player_skin.osk", "bows.osk", "wardrobe.osk"),
     "light95": ("meshes.osk", "world_tamriel.osk", "world_tamriel_batched.osk", "worlds.osk"),
 }
 
@@ -205,16 +207,24 @@ def run(converter, stages, options, formats):
     for i, (name, stage) in enumerate(stages, 1):
         print(f"[{i}/{len(stages)+1}] {name}", flush=True)
         deps = DEPENDENCIES.get(name, ())
+        if name in ("maps","etc1","pvs","ui") and "buried167" in stamps:
+            deps += ("buried167",)
+        if name in ("etc1", "fx95", "pvs", "ui") and "spatial" in stamps:
+            deps += ("spatial",)
         versions = {s: formats.get(s, 1) for s in FORMAT_GROUPS[name].split()}
         inputs = [common, VERSIONS[name], versions, {d: stamps[d] for d in deps}]
         if name in ("core", "ui", "world", "audio"):
             inputs.extend((converter.lang, text))
         if name in ("textures", "maps", "skin95", "light95", "fx95"):
             inputs.append(options.profile)
-        if name in ("skin95", "fx95"):
+        if name=="buried167":
+            inputs.append(options.terrain_batches or "both")
+        if name in ("skin95", "fx95", "buried167", "probes168"):
             inputs.append(sha(Path(__file__).with_name(name+".py")))
         if name == "etc1":
             inputs.append(sha(Path(__file__).with_name("maps110.py")))
+        if name == "pvs":
+            inputs.append(os.environ.get("OSK_PVS_WORLDS"))
         if name == "fx95":
             import fx95
             inputs.append(fx95.STAGE_FORMAT)

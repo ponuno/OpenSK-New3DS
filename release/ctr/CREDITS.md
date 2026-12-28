@@ -25,8 +25,7 @@ OpenSK и OpenSK-Vita распространяются по лицензии MIT
 
 - **meshoptimizer** — MIT, см. `third_party/meshoptimizer/LICENSE.md` и
   `licenses/meshoptimizer.md` внутри архива конвертера.
-- **FFmpeg** — лицензия и сведения о сборке находятся в
-  `licenses/ffmpeg.txt` внутри архива конвертера.
+- **FFmpeg** — для Windows см. `licenses/ffmpeg.txt`. В Linux и macOS встроен отдельный декодер XWMA на FFmpeg 7.1.2 (LGPL 2.1+); исходники, лицензия и скрипты сборки находятся в `licenses/` (на Mac внутри `Contents/Resources`).
 - **Citro3D**, **libctru**, **[OpenDSP](https://github.com/Cellenseres/OpenDSP)** и другие библиотеки распространяются
   на условиях своих лицензий; исходные тексты и уведомления находятся в
   репозитории OpenSK и в комплекте инструментов.

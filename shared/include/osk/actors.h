@@ -102,6 +102,8 @@ static inline u32 osk_look_head_first(u32 flags, u32 count) {
     const u32 at = flags >> OSK_LOOK_HEAD_SHIFT & 0xFFu;
     return at ? at - 1u : count;
 }
+/* A mesh for these biped slots is a shield: a static model on the arm (39 alone; the wispmother's body is 30 and 39). */
+static inline int osk_look_is_shield(u32 slots) { return (slots & 0x200u) != 0 && !(slots & 0x5u); }
 /* Does what is worn hide this part of a head mesh? body_part = its dismember partition (osk/skin.h), covered = the biped
  * slots of the worn ARMAs (OskRecNpcLook.covered). Partitions 130, 131, 141, 142 and 143 are there while nothing covers
  * slot 30 .. 43: 131 hair under a helmet, 141 long hair under a hood, 143 ears. A closed helmet (slot 30, the head)
@@ -136,6 +138,12 @@ typedef struct OskRecNpcLook {
 #define OSK_REC_NPC_LOOK_COLORS_SIZE 64u /* rows from here on have the colours */
 #define OSK_REC_NPC_LOOK_SIZE 72u
 
+/* 'ASKN' (key = RACE form id; optional: only races whose bare skin is not the one of the models it is on; Argonians, Khajiit, the
+ * Afflicted, Astrid): texture keys (0 = the model's) by sex, [0] body and feet [1] hands, diffuse / normal / subsurface + specular. */
+typedef struct OskRecRaceSkin {
+    u64 tex[2][2][3];
+} OskRecRaceSkin; /* 96 B */
+
 typedef struct OskRecArma {
     u64 model_key[2];   /* biped models, male (MOD2) / female (MOD3), path as stored; 0 = none */
     OskRecStr model[2];
@@ -145,7 +153,8 @@ typedef struct OskRecArma {
     u8 weight_slider[2];/* DNAM @2, @3 (0x2 = enabled: _0/_1 variants) */
     u32 pad0;
     OskRecList races;   /* entry = 1 u32 (additional races, MODL) */
-} OskRecArma;           /* 48 B */
+    OskRecStr first[2]; /* what the player sees of it in first person, male (MOD4) / female (MOD5) [records v23] */
+} OskRecArma;           /* 56 B */
 
 typedef struct OskRecHdpt {
     u64 model_key;
@@ -160,7 +169,7 @@ typedef struct OskRecHdpt {
 static_assert(sizeof(OskRecActorRef) == 56, "OskRecActorRef");
 static_assert(sizeof(OskRecActorLevel) == 8, "OskRecActorLevel");
 static_assert(sizeof(OskRecNpcLook) == OSK_REC_NPC_LOOK_SIZE, "OskRecNpcLook");
-static_assert(sizeof(OskRecArma) == 48, "OskRecArma");
+static_assert(sizeof(OskRecArma) == 56, "OskRecArma");
 static_assert(sizeof(OskRecHdpt) == 24, "OskRecHdpt");
 #else
 OSK_STATIC_ASSERT(sizeof(OskRecActorRef) == 56, "OskRecActorRef");

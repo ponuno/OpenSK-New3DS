@@ -1,0 +1,10 @@
+.out pos position
+.out tint color
+.proc main
+    dph pos.x, v0, c0
+    dph pos.y, v0, c1
+    dph pos.z, v0, c2
+    dph pos.w, v0, c3
+    mov tint, v1
+    end
+.end

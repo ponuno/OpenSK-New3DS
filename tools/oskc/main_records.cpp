@@ -22,6 +22,7 @@
 #include <osk/records_parity.h>
 #include "strings_table.h"
 #include "world_bsa_list.h"
+#include "util.h"
 
 #include "common/pak_writer.h"
 
@@ -31,7 +32,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <dirent.h>
 #include <unistd.h>
 #include <functional>
 #include <map>
@@ -181,7 +181,7 @@ static const std::map<u32, std::vector<Field>> &fields() {
                              FB(OskRecMgef, sound_level), FB(OskRecMgef, conditions), FD(OskRecMgef, second_av), FX(OskRecMgef, casting_art), FX(OskRecMgef, hit_art),
                              FX(OskRecMgef, impact_data), FF(OskRecMgef, skill_usage_mult), FX(OskRecMgef, dual_cast),
                              FX(OskRecMgef, enchant_art), FX(OskRecMgef, equip_ability), FX(OskRecMgef, perk),
-                             FA(OskRecMgef, sounds, 'X', 6), FE(OskRecMgef, keywords, 1)}},
+                             FA(OskRecMgef, sounds, 'X', 6), FE(OskRecMgef, keywords, 1), FX(OskRecMgef, menu_object)}},
         {fourcc_of("ENCH"), {FS(OskRecEnch, name), FD(OskRecEnch, cost), FX(OskRecEnch, flags), FB(OskRecEnch, cast_type),
                              FB(OskRecEnch, delivery), FB(OskRecEnch, type), FD(OskRecEnch, charge), FF(OskRecEnch, charge_time),
                              FX(OskRecEnch, base_enchantment), FX(OskRecEnch, worn_restrictions), FE(OskRecEnch, effects, 4), FX(OskRecEnch, cond_mask)}},
@@ -462,17 +462,12 @@ int main(int argc, char **argv) {
         p = c + 1;
         if (name.empty()) continue;
         if (!lo.add_file(data_dir + "/" + name, &err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
-        st.load_for_plugin(data_dir + "/Strings", name, lang);
+        st.load_for_plugin(data_dir, name, lang);
     }
     lo.set_strings(&st);
     if (!lo.build(&err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
-    if (DIR *dir = opendir(data_dir.c_str())) {
-        while (dirent *e = readdir(dir)) {
-            std::string n = e->d_name;
-            if (n.size() > 4 && strcasecmp(n.c_str() + n.size() - 4, ".bsa") == 0) world::bsa_list_files(data_dir + "/" + n, opt.archive_files, &err);
-        }
-        closedir(dir);
-    }
+    for (const std::string &n : oska::list_dir(data_dir))
+        if (n.size() > 4 && strcasecmp(n.c_str() + n.size() - 4, ".bsa") == 0) world::bsa_list_files(data_dir + "/" + n, opt.archive_files, &err);
     oska::BsaSet bsas;  // the behaviour graphs and AnimObjects
     if (!bsas.open_data_dir(data_dir, {"Animations", "Meshes"}, &err)) std::fprintf(stderr, "warning: %s (no AnimObjects)\n", err.c_str());
     else opt.read_file = [&](const std::string &p, std::vector<u8> &b) { return bsas.extract(p, b); };
@@ -547,9 +542,15 @@ int main(int argc, char **argv) {
         std::string list;
         for (const auto &m : res.actors.meshes_needed) list += m + "\n";
         write_text(out_dir + "/actors_meshes_needed.txt", list);
+        list.clear();
+        for (const auto &m : res.actors.wardrobe) list += m + "\n";
+        write_text(out_dir + "/wardrobe_needed.txt", list);
         std::string vlist;
         for (const auto &v : res.actors.variants) vlist += v.second;
         write_text(out_dir + "/actors_variants.txt", vlist);
+        std::string sklist;
+        for (const auto &t : res.actors.skin_textures) sklist += t + "\n";
+        write_text(out_dir + "/actors_skin_textures.txt", sklist);
         write_text(out_dir + "/actors_placements.csv", res.actors.placements_csv);
         std::string slist;  // F4: static attachment meshes (weapons) -> osk-mesh --list
         for (const auto &m : res.actors.static_meshes_needed) slist += m + "\n";

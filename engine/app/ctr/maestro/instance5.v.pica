@@ -1,0 +1,8 @@
+; Point GS consumes two complete vectors for each vertex.
+.out center position
+.out shape color
+.proc main
+    mov center, v0
+    mov shape, v1
+    end
+.end

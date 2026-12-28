@@ -690,6 +690,11 @@ static void for_instances(const OskCollisionWorld *w, const f32 mn[3], const f32
 typedef void (*TriFn)(void *user, const f32 a[3], const f32 b[3], const f32 c[3], u32 owner, int terrain,
                       const OskColShape *shape, u32 tri);
 
+typedef struct GatherQuery {
+    OskColTri *out;
+    u32 n, max;
+} GatherQuery;
+static void gather_tri(void *, const f32 [3], const f32 [3], const f32 [3], u32, int, const OskColShape *, u32);
 typedef struct TriQuery {
     const f32 *min, *max;
     TriFn fn;
@@ -698,6 +703,13 @@ typedef struct TriQuery {
 
 static void visit_instance_tris(void *user, const Instance *in) {
     const TriQuery *q = (const TriQuery *)user;
+#ifdef OSK_CTR
+    /* gather_tri ignores every triangle beyond capacity. Keep the same
+     * first N in traversal order, including the full-buffer sentinel. */
+    extern int rag175;
+    const GatherQuery *limit=rag175 && q->fn==gather_tri ? (const GatherQuery *)q->user : NULL;
+    if (limit && limit->n==limit->max) return;
+#endif
     const OskColShape *s = in->shape;
     const OskColNode *nodes = (const OskColNode *)((const u8 *)s + s->node_offset);
     const f32 *verts = (const f32 *)(const void *)((const u8 *)s + s->vert_offset);
@@ -742,6 +754,9 @@ static void visit_instance_tris(void *user, const Instance *in) {
             gm_xform_point(b, in->world, &verts[idx[t * 3 + 1] * 3]);
             gm_xform_point(c, in->world, &verts[idx[t * 3 + 2] * 3]);
             q->fn(q->user, a, b, c, in->owner, 0, s, t);
+#ifdef OSK_CTR
+            if (limit && limit->n==limit->max) return;
+#endif
         }
     }
 }
@@ -767,10 +782,6 @@ static void for_triangles(const OskCollisionWorld *w, const f32 mn[3], const f32
     for_instances(w, mn, mx, visit_instance_tris, &tq);
 }
 
-typedef struct GatherQuery {
-    OskColTri *out;
-    u32 n, max;
-} GatherQuery;
 static void gather_tri(void *user, const f32 a[3], const f32 b[3], const f32 c[3], u32 owner, int terrain,
                        const OskColShape *shape, u32 tri) {
     GatherQuery *g = (GatherQuery *)user;

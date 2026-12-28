@@ -140,7 +140,7 @@ static void sky_ctr_legacy(const OskAppFrame *f) {
     }
     C3D_TexBind(0,&clouds);
     buffers(fx->sky,fx->sky_uv);
-    C3D_DrawArrays(GPU_TRIANGLES,0,SKY_N);
+    C3D_DrawElements(GPU_TRIANGLES,SKY_INDICES,C3D_UNSIGNED_SHORT,fx->dome);
     const float *s=f->view.sun_dir;
     if (s[2]>0) {
         for (int i=0;i<32;i++) for (int j=0;j<3;j++) {
@@ -191,18 +191,15 @@ static void sky_ctr_draw(const OskAppFrame *f,const C3D_Mtx *mvp) {
             ring[r][k]=c<0.f?0.f:c>1.f?1.f:c;
         }
     }
-    static const int corner[]={0,1,2,2,1,3};
-    int n=0;
-    for (int r=0;r<4;r++) for (int i=0;i<32;i++) for (int k=0;k<6;k++,n++) {
-        int rr=r+corner[k]/2;
-        RwVertex *v=fx->sky+n;
+    for (int rr=0;rr<5;rr++) for (int i=0;i<33;i++) {
+        RwVertex *v=fx->sky+rr*33+i;
         v->rgba[0]=ring[rr][0]; v->rgba[1]=ring[rr][1]; v->rgba[2]=ring[rr][2]; v->rgba[3]=1.f;
     }
     GSPGPU_FlushDataCache(fx->sky,SKY_N*sizeof(RwVertex));
     sky_ctr_dome_dirty=true;
     C3D_TexBind(0,&maps[0].tex);
     buffers(fx->sky,fx->sky_uv);
-    C3D_DrawArrays(GPU_TRIANGLES,0,SKY_N);
+    C3D_DrawElements(GPU_TRIANGLES,SKY_INDICES,C3D_UNSIGNED_SHORT,fx->dome);
 
     /* Collect the sun/moons/glare billboards and the two cloud layers before
      * recording draws: lookup_map stamps/loads them with this frame's epoch. */
@@ -334,11 +331,8 @@ static void sky_ctr_draw(const OskAppFrame *f,const C3D_Mtx *mvp) {
     }
     for (int k=0;k<nc;k++) {
         for (int i=0;i<SKY_N;i++) {
-            const RwVertex *v=fx->sky+i;
-            float dx=v->xyz[0]*(1.f/4000.f),dy=v->xyz[1]*(1.f/4000.f),dz=v->xyz[2]*(1.f/4000.f);
-            float z=dz>0.f?dz:0.f,den=z+.15f;
-            sky_ctr->cloud_uv[k][i][0]=dx/den*.25f+cl[k].scroll[0];
-            sky_ctr->cloud_uv[k][i][1]=dy/den*.25f+cl[k].scroll[1];
+            sky_ctr->cloud_uv[k][i][0]=cloud162[i][0]+cl[k].scroll[0];
+            sky_ctr->cloud_uv[k][i][1]=cloud162[i][1]+cl[k].scroll[1];
         }
         GSPGPU_FlushDataCache(sky_ctr->cloud_uv[k],SKY_N*2*sizeof(float));
     }
@@ -386,7 +380,7 @@ static void sky_ctr_draw(const OskAppFrame *f,const C3D_Mtx *mvp) {
             C3D_DirtyTexEnv(env);
             C3D_TexBind(0,&maps[cl[k].tex].tex);
             buffers(fx->sky,&sky_ctr->cloud_uv[k][0][0]);
-            C3D_DrawArrays(GPU_TRIANGLES,0,SKY_N);
+            C3D_DrawElements(GPU_TRIANGLES,SKY_INDICES,C3D_UNSIGNED_SHORT,fx->dome);
         }
         C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE,GPU_ZERO,GPU_ONE,GPU_ZERO);
         C3D_TexEnvInit(env);

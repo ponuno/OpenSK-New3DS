@@ -27,8 +27,8 @@ typedef struct {u32 ntrig_grid; AiTrigCell trig_grid[128];} OskQuestSys;
 typedef struct {unsigned key; float score;} ModelChoice;
 typedef struct {u32 world,cell;} OskRecDoor;
 #define OSK_ARRAY_COUNT(a) (sizeof(a)/sizeof((a)[0]))
-#define MAX_MAPS 8192
-static struct {unsigned stamp;} maps[MAX_MAPS];
+#define MAX_MAPS 9215
+static struct {unsigned stamp;} maps[MAX_MAPS+1];
 static unsigned epoch=50;
 static bool sort120;
 bool routing122=true;
@@ -40,13 +40,13 @@ unsigned queries122,visited122;
     quest,"static int tcell_cmp","static void trig_grid_build") + section(
     quest,"static u32 trig_grid_find","static int trig_in_find") + section(
     skin,"static struct {const float *bone,*world;","static bool dyn_skin_item") + r"""
-static bool attributes119;
+static bool attributes119,matrices132;
 static void transform(float out[][12],const float *bones,const float *w,
                       unsigned pal,const unsigned char *base,int reduced) {
     struct {unsigned offset;} range={0},*lod=reduced?&range:NULL;
     struct {struct {float cam_pos[3];} view;} frame={{{22,54,31}}},*f=&frame;
     float (*comb)[12]=out;
-""" + section(skin,"    for (unsigned j = 0; j < pal; j++) {\n        const float *b = bones","    DynFxMat q;") + r"""
+""" + section(skin,"for (unsigned j = 0; j < pal; j++) {\n        const float *b = bones","    if (gpu && !refs && dyn_skin_nv") + r"""
 }
 int main(void) {
     float bones[64*12],world[2][12],ref[64][12],cached[64][12];
@@ -63,6 +63,19 @@ int main(void) {
         memset(cached,0,sizeof cached);
     }
     assert(reused119);
+    matrices132=true;
+    float copy[64*12];
+    memcpy(copy,bones,sizeof copy);
+    memset(bones119,0,sizeof bones119);
+    transform(ref,bones,world[0],64,remap,0);
+    transform(cached,copy,world[0],64,remap,0);
+    assert(hits132 && !memcmp(ref,cached,sizeof ref));
+    float changed[12];
+    memcpy(changed,bones,sizeof changed);
+    changed[9]+=1;
+    transform(ref,bones,world[0],1,remap,0);
+    transform(cached,changed,world[0],1,remap,0);
+    assert(memcmp(ref,cached,sizeof ref[0]));
     OskQuestSys grid={.ntrig_grid=128}, empty={0};
     for (unsigned j=0;j<128;j++) grid.trig_grid[j]=(AiTrigCell){j/32,(int)(j%32)/4-4,-32768};
     for (unsigned j=0;j<10000;j++) {
@@ -80,17 +93,20 @@ int main(void) {
     ModelChoice rows[2048], *a[2048], *b[2048];
     for (unsigned n=0;n<=2048;n+=16) {
         for (unsigned i=0;i<n;i++) {
-            rows[i].key=i%3 ? rand()%4194304 : 4194303;
+            rows[i].key=i%3 ? rand()%((MAX_MAPS+1)*512) : 4194303;
+            if (n%32 && i%7==0) rows[i].key|=1u<<24;
+            if (i%5==0) rows[i].key|=1u<<23; /* interior decal pass */
             a[i]=b[i]=rows+i;
         }
         sort120=false; order_parts(a,n,true);
         sort120=true; order_parts(b,n,true);
         assert(!memcmp(a,b,n*sizeof *a));
+        for (unsigned i=1;i<n;i++) assert(a[i-1]->key<=a[i]->key);
     }
     for (unsigned t=0;t<200;t++) {
         memset(loaded121,0,sizeof loaded121);
         unsigned old=0;
-        for (unsigned i=1;i<MAX_MAPS;i++) {
+        for (unsigned i=1;i<=MAX_MAPS;i++) {
             if (rand()%13) continue;
             loaded121[i>>5]|=1u<<(i&31);
             unsigned stamp=maps[i].stamp=t<2?49:rand()%51;

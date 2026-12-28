@@ -3,6 +3,7 @@
 .fvec projection[4]
 .fvec colorScale
 .fvec bones[90]
+.fvec uvDecode
 .bool skinned
 .bool four
 .out outpos position
@@ -51,6 +52,6 @@
         dph outpos.w, v0, projection[3]
     .end
     mul outclr, colorScale, v1
-    mov outuv, v2
+    mul outuv, uvDecode, v2
     end
 .end

@@ -101,7 +101,7 @@ def bake(root, output, profile, ps=None):
     uses, palettes = particles(ps or root/"particles.osk")
     idx = (root/"maps58.idx").read_bytes()
     count, = struct.unpack_from("<I", idx)
-    if not 0 < count <= 8192 or len(idx) != 4+20*count:
+    if not 0 < count <= 9215 or len(idx) != 4+20*count:
         raise ValueError("Invalid maps58.idx")
     maps = {}
     for mid, (k, off, w, h, rgb) in enumerate(struct.iter_unpack("<QIHHI", idx[4:]), 1):

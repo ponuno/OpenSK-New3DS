@@ -47,7 +47,10 @@ int main(void) {
     OskFile files[16];
     u8 data[8];
     for (int i=0;i<16;i++) assert(osk_file_open(&files[i],"sdmc:/data")==0);
-    assert(s_open_count==12);
+    assert(s_open_count==MAX_OPEN);
+    s_slot[4].users=1;
+    assert(ctr_trim153()==MAX_OPEN-6 && s_open_count==6);
+    s_slot[4].users=0;
     for (int j=0;j<10;j++) {
         inside=1;
         assert(osk_file_read_at(files,17,data,8)==8 && data[7]==17);
@@ -60,7 +63,7 @@ int main(void) {
         ctr_files_home124(false);
         for (int i=0;i<16;i++)
             assert(osk_file_read_at(&files[i],i,data,8)==8 && data[0]==i);
-        assert(s_open_count==12);
+        assert(s_open_count==MAX_OPEN);
     }
     for (int i=0;i<16;i++) osk_file_close(&files[i]);
     for (int i=1;i<=serial;i++) assert(!live[i]);

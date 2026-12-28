@@ -80,7 +80,7 @@ def encode(v, rgb):
 def convert(root, dst):
     index = (root/'maps58.idx').read_bytes()
     count, = struct.unpack_from('<I', index)
-    if not 0 < count <= 8192 or len(index) != 4+20*count:
+    if not 0 < count <= 9215 or len(index) != 4+20*count:
         raise ValueError('invalid maps58.idx')
     if dst.exists():
         with dst.open('rb') as previous:

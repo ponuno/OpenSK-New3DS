@@ -32,6 +32,7 @@ struct V {
     f32 uv[2];
     f32 c[4];
     f32 t[4];  // tangent xyz, w = bitangent sign
+    u32 part;  // NifGeom::part + 1, 0 = none
 };
 
 // Which NIF array holds dP/du? Determined empirically on Skyrim LE data (see mesh report:
@@ -784,14 +785,11 @@ bool build_mesh(const NifFile &nif, const std::string &path, const MeshOptions &
         if (lod && !ends_with(path, ".btr") && (m.flags & OSK_MAT_MODEL_SPACE_NORMALS) &&
             !(g.mat.flags1 & SLSF1_MODEL_SPACE_NORMALS)) {
             // T-LODSNOW: the distant objects' normal maps are tangent-space; read as model-space they lit every rock as
-            // if it faced the same way. Distant objects are lit by their vertex normals instead.
+            // if it faced the same way. Distant objects are lit by their vertex normals instead. Without the
+            // flag, so the vertices get no tangents, but with the key: lodsnowpx_f decides with the map where the snow lies
+            // (resource.c lod_snow_patch sets the flag on blocks with snow and takes the key from the others).
             m.flags &= ~(u32)(OSK_MAT_MODEL_SPACE_NORMALS | OSK_MAT_NORMAL_MAP);
-            m.normal_key = 0;
-            std::string np = norm_texture_path(g.mat.textures[1]);
-            tex.erase(std::remove(tex.begin(), tex.end(), np), tex.end());
             st.model_space_normals--;
-            st.lod_normal_maps_kept--;
-            st.lod_normal_maps_dropped++;
         }
         u32 anim_flags = 0;  // T-FXANIM [v1.7]: shader controllers -> tracks (part of the material's identity)
         MatAnimStats anim_st;  // counted once per distinct material (below)
@@ -889,6 +887,7 @@ bool build_mesh(const NifFile &nif, const std::string &path, const MeshOptions &
                 if (!std::isfinite(v.p[k])) { v.p[k] = 0.f; st.nonfinite_fixed++; }
             if (!g.col.empty()) std::memcpy(v.c, &g.col[i * 4], 16);
             else v.c[0] = v.c[1] = v.c[2] = v.c[3] = 1.f;
+            if (!g.part.empty() && i < g.part.size()) v.part = g.part[i] + 1u;
             if (any_nm) {
                 f32 t[3] = {T[i * 3], T[i * 3 + 1], T[i * 3 + 2]};
                 f32 bt[3] = {B[i * 3], B[i * 3 + 1], B[i * 3 + 2]};
@@ -987,7 +986,7 @@ bool build_mesh(const NifFile &nif, const std::string &path, const MeshOptions &
         }
         if (!cur.idx.empty()) subs.push_back(std::move(cur));
     }
-    auto weld = [&](Sub &s) {  // T-E6: merge byte-identical vertices (V is 16 floats, no padding): lossless
+    auto weld = [&](Sub &s) {  // T-E6: merge byte-identical vertices (V is 17 words, no padding): lossless
         std::vector<u32> remap(s.verts.size());
         size_t u = meshopt_generateVertexRemap(remap.data(), s.idx.data(), s.idx.size(), s.verts.data(), s.verts.size(),
                                                sizeof(V));
@@ -1073,14 +1072,15 @@ bool build_mesh(const NifFile &nif, const std::string &path, const MeshOptions &
             block_level = lv; block_x = bx; block_y = by; block_name_end = ne;
         }
     }
-    // Far horizon LOD blocks (L16 .bto and L32 .btr) are only viewed from >= 7..18 cells away: pre-simplify and compact
-    // their base geometry so CDRAM footprint drops ~70% while keeping every surviving vertex exact for osk-lodsnow.
+    // Far horizon LOD blocks (L16 .bto and L32 .btr) are only viewed from >= 3.6 / 10 cells away: pre-simplify and compact
+    // their base geometry, keeping every surviving vertex exact for osk-lodsnow. The limit is in world units, not a part of
+    // the block: this is what is drawn at full detail, so it may be off by no more than ~3 px where the block first shows
+    // (0.05 px a unit at 3.6 cells). 3 % of a 65536 unit block were 2000 units: half the cliffs of every far mountain gone.
     // On .bto blocks, meshopt_SimplifyPrune removes tiny sub-pixel disconnected rocks/props while preserving mountains/castles.
     if (opt.optimize && block && ((is_bto && block_level >= 16) || (is_btr && block_level >= 32))) {
         const unsigned base_flags = meshopt_SimplifyErrorAbsolute |
                                     (is_btr ? meshopt_SimplifyLockBorder : meshopt_SimplifyPrune);
-        const f32 base_ratio = is_bto ? 0.25f : 0.30f;
-        const f32 base_err_frac = is_bto ? 0.03f : 0.035f;
+        const f32 base_err = is_bto ? 64.f : 160.f;
         const f32 base_nw = 0.004f; /* ext is 65k..131k u; keep normal weight proportional so error stays geometric */
         for (Sub &s : subs) {
             if (s.idx.size() < 96) continue;
@@ -1100,16 +1100,15 @@ bool build_mesh(const NifFile &nif, const std::string &path, const MeshOptions &
             }
             f32 ext = std::max(bmx[0] - bmn[0], std::max(bmx[1] - bmn[1], bmx[2] - bmn[2]));
             if (!(ext > 0.f)) continue;
-            size_t tgt = (size_t)(s.idx.size() * (is_water ? 0.05f : base_ratio)) / 3 * 3;
-            if (tgt < 12) tgt = 12;
+            const size_t tgt = is_water ? std::max<size_t>((size_t)(s.idx.size() * 0.05f) / 3 * 3, 12) : 12; // the error decides
             std::vector<u32> outi(s.idx.size());
             f32 e = 0;
             const f32 nw[6] = {base_nw, base_nw, base_nw, base_nw, base_nw, base_nw};
             size_t r = (!is_water && opt.lod_normal_weight > 0)
                            ? meshopt_simplifyWithAttributes(outi.data(), s.idx.data(), s.idx.size(), pos.data(), s.verts.size(), 12,
-                                                            att.data(), 24, nw, 6, nullptr, tgt, base_err_frac * ext, base_flags, &e)
+                                                            att.data(), 24, nw, 6, nullptr, tgt, base_err, base_flags, &e)
                            : meshopt_simplify(outi.data(), s.idx.data(), s.idx.size(), pos.data(), s.verts.size(), 12, tgt,
-                                              (is_water ? 0.005f : base_err_frac) * ext, base_flags, &e);
+                                              is_water ? 0.005f * ext : base_err, base_flags, &e);
             if (r >= 3 && r < s.idx.size()) {
                 outi.resize(r);
                 std::vector<u32> vc(r);
@@ -1262,6 +1261,14 @@ bool build_mesh(const NifFile &nif, const std::string &path, const MeshOptions &
                 auto &idx = l ? lod_idx[l - 1][si] : subs[si].idx;
                 std::vector<u32> buckets[16];
                 for (size_t t = 0; t < idx.size(); t += 3) {
+                    // The game tags every distant object with the cell it belongs to and hides it with that cell, however
+                    // far it reaches into the next ones (28 % of all distant triangles lie in another cell than theirs).
+                    const u32 part = subs[si].verts[idx[t]].part;
+                    if (part && part <= 16u) {
+                        auto &own = buckets[((part - 1u) & 3u) * 4u + ((part - 1u) >> 2)];
+                        own.insert(own.end(), idx.begin() + t, idx.begin() + t + 3);
+                        continue;
+                    }
                     int xy[2];
                     for (int k = 0; k < 2; k++) {
                         // Assign the final encoded triangle: quantization can move a centroid across an exact edge.

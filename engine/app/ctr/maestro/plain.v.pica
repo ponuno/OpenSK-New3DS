@@ -1,0 +1,8 @@
+.constf green(0,1,0,1)
+.out pos position
+.out tint color
+.proc main
+    mov pos, v0
+    mov tint, green
+    end
+.end

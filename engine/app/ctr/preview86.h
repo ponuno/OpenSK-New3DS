@@ -78,18 +78,28 @@ static void preview86(void) {
         }
     }
     if (!ni) { if (tab83==MAGIC83) sign86(); return; }
+    const bool loot=!loading93 && osk_ui_screen()==OSK_UI_CONTAINER;
+    const bool lock=!loading93 && osk_ui_screen()==OSK_UI_LOCK;
     float width=hi[0]-lo[0],height=hi[2]-lo[2];
     float angle=height>width*3?.41f:0,c=cosf(angle),s=sinf(angle);
     float fit=fminf(158/fmaxf(1,c*width+s*height),202/fmaxf(1,c*height+s*width));
-    if (loading93 || tab83==REQUEST93) {
+    if (loot) {
+        fit=fminf(140/fmaxf(1,c*width+s*height),202/fmaxf(1,c*height+s*width));
+    } else if (loading93 || tab83==REQUEST93) {
         c=1; s=0;
         fit=fminf(352/fmaxf(1,width),212/fmaxf(1,height));
     }
+    /* LKCL rotates the pick around (-14.52,10.36) in the XZ plane.
+       Reserve room above it for the handle, even while the pick is horizontal. */
+    float cx=lock?-14.52f:(hi[0]+lo[0])*.5f;
+    float cz=lock?31.f:(hi[2]+lo[2])*.5f;
+    if (lock) fit=.81f;
+    float offset=loot?-.60f:loading93 || tab83==REQUEST93?0.f:tab83==ITEMS83?.535f:-.535f;
     for (unsigned j=first;j<vertices84;j++) {
         float *p=stream84->v[j].xyz;
-        float x=p[0]-(hi[0]+lo[0])*.5f,y=p[1]-(hi[1]+lo[1])*.5f,z=p[2]-(hi[2]+lo[2])*.5f;
+        float x=p[0]-cx,y=p[1]-(hi[1]+lo[1])*.5f,z=p[2]-cz;
         p[0]=(z*c+x*s)*fit/120;
-        p[1]=(loading93 || tab83==REQUEST93?0.f:tab83==ITEMS83?.535f:-.535f)+(x*c-z*s)*fit/200;
+        p[1]=offset+(x*c-z*s)*fit/200;
         p[2]=-.5f-.95f*y/fmaxf(1,hi[1]-lo[1]);
     }
     GSPGPU_FlushDataCache(stream84->idx,ni*2);

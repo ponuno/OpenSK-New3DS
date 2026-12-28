@@ -8,6 +8,9 @@
 bool wide93_requested=false;
 
 extern u8 _binary_surface_shbin_start[],_binary_surface_shbin_end[];
+extern u8 _binary_plants138_shbin_start[],_binary_plants138_shbin_end[];
+static DVLB_s *plantBin138;
+static shaderProgram_s plantShader138;
 enum { LAND_QUADS=100, LAND_NV=17*17, LAND_NI=16*16*6 };
 #include "gfx/ctr/river.h"
 #include "gfx/ctr/coarse.h"
@@ -41,9 +44,13 @@ enum { CAP=155000 };
 _Static_assert(MODEL_NV+KEEP_NV<=CAP && MODEL_PARTS<1024,"model cache capacity");
 #include "map_mesh93.h"
 typedef struct {
-    WorldVertex96 v[CAP]; float uv[CAP][2];
+    WorldVertex96 v[CAP];
     union { u16 indices[2][MODEL_NI]; MapMesh93 paused_map; };
+    u8 uv[];
 } ModelFrame;
+static unsigned stride169,parts169,wide169,switches169;
+enum { POOL170=512*1024 };
+static u8 *pool170;
 _Static_assert(sizeof(MapMesh93)<=2*MODEL_NI*sizeof(u16),"map exceeds paused index storage");
 static unsigned bank,wrap_waits,prepared;
 static bool acquired;
@@ -51,8 +58,63 @@ static void acquire_frame(void);
 static void dialogue93_before_frame_end(void);
 static u64 wait_ticks;
 static u64 submit_ticks;
+/* One sample, published only after both jobs have joined. The collector
+   owns scan/rank; only the main thread touches wait_ticks and the rest. */
+enum { SCAN144,RANK144,JOIN144,SELECT144,SORT144,CACHE144,VERT144,
+       INDEX144,FLUSH144,STATIC144,SKINWAIT144,DYNAMIC144,END144,QUEUE144,
+       LOOKUP144,COUNT144 };
+static u64 ticks144[COUNT144];
+static unsigned batches144;
+static bool level_probe95;
+static struct { u64 app,render,model,npc; float gpu; unsigned n; } profile;
+/* The model worker never calls Citro3D. It may append fresh vertices and
+   fill the inactive index bank; recycling active vertices needs this fence. */
+static struct {
+    LightEvent fence;
+    bool active,needsFence;
+    const OskAppFrame *frame;
+    unsigned count,selected,indices,dirty,first,last,writeStart;
+    float ty;
+    u64 blocked,start,finish;
+} job149;
+static struct {
+    unsigned jobs,fences;
+    u64 elapsed,blocked,join,overlap;
+} stat149;
+static void model_fence149(void) {
+    if (!job149.active) { acquire_frame(); return; }
+    if (!job149.needsFence) return;
+    u64 start=svcGetSystemTick();
+    LightEvent_Wait(&job149.fence);
+    job149.blocked+=svcGetSystemTick()-start;
+    job149.needsFence=false;
+}
+static inline u64 model_stamp149(void) {
+    return sample144?svcGetSystemTick()-(job149.active?job149.blocked:wait_ticks):0;
+}
+static inline void model_split149(unsigned phase,u64 *start) {
+    if (sample144) {
+        u64 end=model_stamp149();
+        ticks144[phase]+=end-*start;
+        *start=end;
+    }
+}
+static inline u64 stamp144(void) {
+    return sample144?svcGetSystemTick()-wait_ticks:0;
+}
+static inline void split144(unsigned phase,u64 *start) {
+    if (sample144) {
+        u64 end=stamp144();
+        ticks144[phase]+=end-*start;
+        *start=end;
+    }
+}
 static float gpu_previous_ms;
-enum { MAX_MAPS=8192, MAP_HASH=16384 };
+enum { MAX_MAPS=9215, MAP_HASH=16384 };
+#include "decal142.h"
+_Static_assert(MAX_MAPS*512+511<DECAL142,"decal flag overlaps map id");
+static unsigned decalDraws142,dirtDraws142,wallDraws142;
+static unsigned exterior143,snow143,rope143;
 static struct { u64 key; C3D_Tex tex; u32 offset,stamp,stream; u16 w,h; bool rgb,packed; } maps[MAX_MAPS+1];
 static bool adaptive110;
 static unsigned etc110,alpha110,raw110;
@@ -150,11 +212,11 @@ static u64 sky_map_key(OskGpuTexture handle) {
 }
 // During CPU preparation the preceding frame can still reference textures.
 static unsigned map_read_limit=10;
-static u32 loaded121[MAX_MAPS/32];
+static u32 loaded121[MAX_MAPS/32+1]; /* one-based ids, including MAX_MAPS */
 static unsigned inspected121;
 static unsigned victim121(bool fenced) {
     unsigned old=0;
-    for (unsigned w=0;w<MAX_MAPS/32;w++) {
+    for (unsigned w=0;w<MAX_MAPS/32+1;w++) {
         u32 bits=loaded121[w];
         while (bits) {
             unsigned j=32*w+__builtin_ctz(bits);
@@ -179,12 +241,20 @@ static bool evict_map96(void) {
     evictions++;
     return true;
 }
+#include "maps158.h"
+static unsigned warm157,used157,bytes157;
+static u8 pending157[MAX_MAPS+1];
+static u64 readTicks157;
 static unsigned lookup_map_mode117(u64 key,bool speculative) {
     unsigned id=map_hash[diffuse_slot(key)];
     if (!id) return 0;
     typeof(*maps) *m=maps+id;
     m->stamp=epoch;
-    if (m->tex.data) return id;
+    if (m->tex.data) {
+        if (!speculative && pending157[id]) { pending157[id]=0; used157++; }
+        return id;
+    }
+    pending157[id]=0;
     if (reads>=map_read_limit) return 0;
     unsigned bytes=2*m->w*m->h;
     unsigned w=m->w,h=m->h;
@@ -208,7 +278,7 @@ static unsigned lookup_map_mode117(u64 key,bool speculative) {
     u16 *raw96=map_scratch96;
     if (m->packed) bytes=size;
     if ((m->packed && map_size96(&t)!=size) ||
-        osk_file_read_at(&map_file,m->stream,w==m->w?t.data:raw96,bytes)!=bytes) {
+        !read158(id,w==m->w?t.data:raw96,bytes)) {
         C3D_TexDelete(&t); read_errors++; return 0;
     }
     if (w!=m->w) {
@@ -241,6 +311,140 @@ enum { BAKED_LIMIT=48 };
 static C3D_Tex baked[BAKED_LIMIT];
 static unsigned baked_offset[120],baked_stamp[BAKED_LIMIT],baked_key[BAKED_LIMIT];
 static FILE *baked_file;
+/* Keep the original tiled RGB565 bytes in ordinary RAM. GPU slots and
+   filtering stay identical; the ETC fixture has a separate file layout. */
+enum { RAW155=32768, FILE155=4+120*(8+RAW155) };
+static u8 *land155;
+/* Separate RAM positions from immutable file offsets. On heap pressure keep
+   the most recently used tiles that don't already have a GPU copy. */
+static unsigned pos178[120],last178[120],slots178;
+/* Spare CPU copies in linear memory, never referenced by GPU commands.
+   Keep the main heap and graphics allocations independent. */
+static u8 *spare181[120];
+static unsigned count181,hits181,drops181;
+static void release181(unsigned reserve) {
+    while (count181 && (!reserve || linearSpaceFree()<reserve)) {
+        int cold=-1;
+        for (int i=0;i<120;i++)
+            if (spare181[i] && (cold<0 || last178[i]<last178[cold])) cold=i;
+        linearFree(spare181[cold]);
+        spare181[cold]=NULL;
+        count181--;
+        drops181++;
+    }
+}
+static bool save181(unsigned key,const u8 *data) {
+    if (spare181[key]) return true;
+    if (linearSpaceFree()<3u*1024*1024+RAW155) return false;
+    u8 *copy=linearAlloc(RAW155);
+    if (!copy) return false;
+    memcpy(copy,data,RAW155);
+    spare181[key]=copy;
+    count181++;
+    return true;
+}
+static bool on_gpu181(unsigned key) {
+    for (unsigned i=0;i<BAKED_LIMIT;i++) if (baked_key[i]==key+1) return true;
+    return false;
+}
+static void trim178(unsigned keep) {
+    if (!land155 || keep>=slots178) return;
+    if (!keep) {
+        for (unsigned i=0;i<120;i++)
+            if (pos178[i] && !on_gpu181(i)) save181(i,land155+pos178[i]);
+        memset(pos178,0,sizeof pos178);
+        free(land155);
+        land155=NULL;
+        slots178=0;
+        return;
+    }
+    unsigned rank[120];
+    for (unsigned i=0;i<120;i++) rank[i]=last178[i]?last178[i]:1;
+    for (unsigned i=0;i<BAKED_LIMIT;i++)
+        if (baked_key[i] && baked_key[i]<=120) rank[baked_key[i]-1]=0;
+    for (unsigned n=slots178;n>keep;n--) {
+        int cold=-1;
+        for (int i=0;i<120;i++) if (pos178[i] && (cold<0 || rank[i]<rank[cold])) cold=i;
+        if (!on_gpu181(cold)) save181(cold,land155+pos178[cold]);
+        pos178[cold]=0;
+    }
+    unsigned limit=4+keep*(8+RAW155);
+    bool used[120]={0};
+    for (int i=0;i<120;i++) if (pos178[i]) used[(pos178[i]-12)/(8+RAW155)]=true;
+    unsigned next=0;
+    for (int i=0;i<120;i++) if (pos178[i]>limit) {
+        while (used[next]) next++;
+        unsigned off=12+(next++)*(8+RAW155);
+        memcpy(land155+off,land155+pos178[i],RAW155);
+        pos178[i]=off;
+    }
+    u8 *smaller=realloc(land155,limit);
+    if (!smaller) { trim178(0); return; }
+    land155=smaller;
+    slots178=keep;
+}
+/* A GPU victim still contains the original RGB565 base level. Retain it
+   in the incoming tile's slot, or replace a cold copy on a disk miss. */
+static void swap181(u8 *dst,u8 *copy) {
+    u8 tmp[512];
+    for (unsigned j=0;j<RAW155;j+=sizeof tmp) {
+        memcpy(tmp,dst+j,sizeof tmp);
+        memcpy(dst+j,copy+j,sizeof tmp);
+        memcpy(copy+j,tmp,sizeof tmp);
+    }
+}
+static bool fetch178(unsigned key,unsigned old,u8 *dst) {
+    last178[key]=epoch+1;
+    unsigned off=pos178[key];
+    bool victim=old && old<=120 && !pos178[old-1];
+    if (spare181[key]) {
+        u8 *copy=spare181[key];
+        spare181[key]=NULL;
+        if (victim) {
+            swap181(dst,copy);
+            spare181[old-1]=copy;
+        } else {
+            memcpy(dst,copy,RAW155);
+            linearFree(copy);
+            count181--;
+        }
+        hits181++;
+        return true;
+    }
+    if (victim) {
+        if (off) {
+            swap181(dst,land155+off);
+            pos178[key]=0;
+        } else {
+            if (save181(old-1,dst) || !slots178) return false;
+            int cold=-1;
+            for (int i=0;i<120;i++) if (pos178[i] && (cold<0 || last178[i]<last178[cold])) cold=i;
+            off=pos178[cold];
+            pos178[cold]=0;
+            memcpy(land155+off,dst,RAW155);
+            pos178[old-1]=off;
+            return false;
+        }
+        pos178[old-1]=off;
+    } else if (off) memcpy(dst,land155+off,RAW155);
+    return off!=0;
+}
+static struct {
+    u64 exterior,terrain,seams,actors,output,sd;
+    unsigned ram,reads;
+} cost155;
+static bool preload155(FILE *fp) {
+    extern u32 __ctru_heap_size;
+    if (__ctru_heap_size<77u*1024*1024 || fseek(fp,0,SEEK_SET)) return false;
+    u8 *data=malloc(FILE155);
+    if (!data) return false;
+    if (fread(data,1,FILE155,fp)!=FILE155) { free(data); return false; }
+    land155=data;
+    memcpy(pos178,baked_offset,sizeof pos178);
+    memset(last178,0,sizeof last178);
+    slots178=120;
+    return true;
+}
 static FILE *etc_file109;
 enum { CHAIN109=10912, HEADER109=8+64*8 };
 static u64 layers109[64];
@@ -279,6 +483,12 @@ static bool load_baked(void) {
         ok=fseek(fp,32768,SEEK_CUR)==0;
     }
     if (!ok) OSK_LOGI("CTR91 land55 invalid at %ld errno %d",ftell(fp),errno);
+    if (ok) {
+        u64 start=svcGetSystemTick();
+        bool loaded=preload155(fp);
+        OSK_LOGI("CTR155 land55 RAM %u load_ms %u",loaded?FILE155:0,
+                 (unsigned)((svcGetSystemTick()-start)*1000/SYSCLOCK_ARM11));
+    }
     fclose(fp);
     return ok;
 }
@@ -289,26 +499,32 @@ static int baked_texture96(int key) {
     int victim=-1;
     for (int i=0;i<BAKED_LIMIT;i++) {
         if (baked_key[i]==(unsigned)key+1) {
+            if (key<120) last178[key]=epoch+1;
             baked_stamp[i]=epoch;
             return i;
         }
         if (baked_stamp[i]!=epoch && (victim<0 || baked_stamp[i]<baked_stamp[victim])) victim=i;
     }
     if (victim<0) return -1;
-    if (!baked_file) baked_file=fopen("sdmc:/3ds/OpenSK/land55.bin","rb");
-    if (!baked_file) { read_errors++; return -1; }
     C3D_Tex *t=baked+victim;
     bool etc=(flags109&ETC109)!=0;
     if (key>=120 && !etc) return -1;
     if (!t->data && !C3D_TexInitMipmap(t,128,128,etc?GPU_ETC1:GPU_RGB565)) return -1;
+    unsigned old=baked_key[victim];
     baked_key[victim]=0;
     if (etc) t->maxLevel=C3D_TexCalcMaxLevel(128,128);
-    FILE *source=etc?etc_file109:baked_file;
-    if (!source || (etc && map_size96(t)!=CHAIN109) ||
-        fseek(source,etc?HEADER109+key*CHAIN109:baked_offset[key],SEEK_SET) ||
-        fread(t->data,etc?CHAIN109:32768,1,source)!=1) {
-        read_errors++;
-        return -1;
+    if (!etc && fetch178(key,old,t->data)) {
+        cost155.ram++;
+    } else {
+        u64 start=svcGetSystemTick();
+        if (!etc && !baked_file) baked_file=fopen("sdmc:/3ds/OpenSK/land55.bin","rb");
+        FILE *source=etc?etc_file109:baked_file;
+        bool ok=source && (!etc || map_size96(t)==CHAIN109) &&
+            !fseek(source,etc?HEADER109+key*CHAIN109:baked_offset[key],SEEK_SET) &&
+            fread(t->data,etc?CHAIN109:RAW155,1,source)==1;
+        cost155.sd+=svcGetSystemTick()-start;
+        cost155.reads++;
+        if (!ok) { read_errors++; return -1; }
     }
     if (etc) {
         C3D_TexSetFilterMipmap(t,GPU_LINEAR);
@@ -369,8 +585,20 @@ static inline __attribute__((always_inline)) float model_uv(u16 h) {
     union { u32 bits; float f; } v={((u32)(h&0x8000)<<16)|((e+112)<<23)|(m<<13)};
     return e?v.f:(h&0x8000?-(float)m:(float)m)/16777216.f;
 }
+#include "uv169.h"
+#include "probes168.h"
+#include "vertices156.h"
 typedef struct { WorldVertex96 v[LAND_NV]; float uv[LAND_NV][2]; } LandBatch;
 #include "grid112.h"
+#include "seams131.h"
+typedef struct {
+    WorldVertex96 v[MAX131*EDGE131*2];
+    float uv[MAX131*EDGE131*2][2];
+    u16 idx[MAX131*16*6];
+} Join131;
+static Join131 *join131;
+static Patch131 patches131[LAND_QUADS],last131[LAND_QUADS];
+static unsigned lastCount131,edges131,builds131,overflow131,submitted131;
 typedef struct { Short112 v[LAND_NV]; float uv[LAND_NV][2]; } ShortBatch112;
 static unsigned shortDraws112,orderedDraws112,matrixLoads112;
 /* terrain_quad_indices() uses the same checkerboard for every OSKL quadrant. */
@@ -399,21 +627,22 @@ static struct {
     unsigned room_frames,room_empty,last_parts;
     unsigned hits,batches,lods;
     u64 start;
-    int matrix,color_scale,bones,skinned,four;
+    int matrix,color_scale,bones,skinned,four,decode;
     unsigned frames,draws;
 } screen;
 
 /* PICA expands unsigned bytes to 0..255. Restore float colours before
  * submitting actors, effects, and the final screen-space passes. */
-static void world_attributes112(bool packed,bool shorts) {
+static void attributes169(bool packed,bool shorts,bool compactUV) {
     C3D_AttrInfo *attrs=C3D_GetAttrInfo();
     AttrInfo_Init(attrs);
     AttrInfo_AddLoader(attrs,0,shorts?GPU_SHORT:GPU_FLOAT,shorts?4:3);
     AttrInfo_AddLoader(attrs,1,packed?GPU_UNSIGNED_BYTE:GPU_FLOAT,4);
-    AttrInfo_AddLoader(attrs,2,GPU_FLOAT,2);
+    AttrInfo_AddLoader(attrs,2,compactUV?GPU_SHORT:GPU_FLOAT,2);
     float k=packed?1.f/255.f:1.f;
     C3D_FVUnifSet(GPU_VERTEX_SHADER,screen.color_scale,k,k,k,k);
 }
+static void world_attributes112(bool packed,bool shorts) { attributes169(packed,shorts,false); }
 static void world_layout96(bool packed) { world_attributes112(packed,false); }
 
 #include "worldprobe93.h"
@@ -434,7 +663,7 @@ static inline void advance108(DrawRun108 *run,unsigned first,unsigned count) {
     run->first=first;
     if (count==2) {
         cfg[0].offset+=delta*sizeof(WorldVertex96);
-        cfg[1].offset+=delta*2*sizeof(float);
+        cfg[1].offset+=delta*stride169;
     } else {
         cfg[0].offset+=delta*3*sizeof(float);
         cfg[1].offset+=delta*4;
@@ -461,14 +690,16 @@ static unsigned scaled_frames;
 static struct Blit { RwVertex v[4]; float uv[8]; } *blit;
 static struct Reticle83 { RwVertex v[48]; float uv[96]; } *reticle83;
 static bool fps93_enabled;
-static unsigned fps93_value;
+static bool fg151_indicator;
+static unsigned fps93_value,output152;
 /* One draw after the wide/upscale pass. Two banks keep the previous GPU
    submission immutable while the next one is prepared. */
 typedef struct {
     /* At most two horizontal runs per 3-pixel row. */
-    RwVertex v[6*121];
-    float uv[6*121*2];
-    unsigned value,n,src,dst;
+    RwVertex v[6*181];
+    float uv[6*181*2];
+    unsigned value,n,src,dst,output;
+    bool fg;
 } Fps93;
 static Fps93 *fps93;
 static void fps93_rect(Fps93 *b,int x,int y,int w,int h,float color) {
@@ -483,25 +714,39 @@ static void fps93_draw(void) {
     static const u8 glyph[][5]={
         {7,5,5,5,7},{2,6,2,2,7},{7,1,7,4,7},{7,1,7,1,7},{5,5,7,1,1},
         {7,4,7,1,7},{7,4,7,5,7},{7,1,2,2,2},{7,5,7,5,7},{7,5,7,1,7},
-        {7,4,6,4,4},{7,5,7,4,4},{7,4,7,1,7},{0,0,7,0,0},{4,2,1,2,4}
+        {7,4,6,4,4},{7,5,7,4,4},{7,4,7,1,7},{0,0,7,0,0},{4,2,1,2,4},{7,4,5,5,7},
+        {2,4,4,4,2},{2,1,1,1,2}
     };
     Fps93 *b=fps93+(screen.submitted&1);
     unsigned src=menu93_low?320:400,dst=gfxIsWide()?800:400;
-    if (!b->n || b->value!=fps93_value || b->src!=src || b->dst!=dst) {
+    if (!b->n || b->value!=fps93_value || b->src!=src || b->dst!=dst || b->fg!=fg151_indicator ||
+        b->output!=output152) {
+        b->output=output152;
+        b->fg=fg151_indicator;
         b->src=src;
         b->dst=dst;
         b->value=fps93_value;
         b->n=0;
-        fps93_rect(b,4,4,108,16,.045f);
-        unsigned digits[]={b->value?b->value/10:13,b->value?b->value%10:13,10,11,12,
-                           src/100,src/10%10,0,14,dst/100,0,0};
-        for (int i=0;i<12;i++) for (int y=0;y<5;y++) {
+        int top=b->fg?23:4; /* expanded readout below the compass */
+        fps93_rect(b,4,top,b->fg?160:108,16,.045f);
+        unsigned digits[18],n=0;
+        if (b->fg) {
+            digits[n++]=b->output?b->output/10:13;
+            digits[n++]=b->output?b->output%10:13;
+            digits[n++]=16;
+        }
+        digits[n++]=b->value?b->value/10:13;
+        digits[n++]=b->value?b->value%10:13;
+        if (b->fg) digits[n++]=17;
+        unsigned tail[]={10,11,12,src/100,src/10%10,0,14,dst/100,0,0,10,15};
+        memcpy(digits+n,tail,(b->fg?12:10)*sizeof *tail);
+        for (unsigned i=0;i<(b->fg?18:12);i++) for (int y=0;y<5;y++) {
             unsigned bits=glyph[digits[i]][y];
             for (int x=0;x<3;) {
                 if (!(bits&(4>>x))) { x++; continue; }
                 int first=x++;
                 while (x<3 && (bits&(4>>x))) x++;
-                fps93_rect(b,7+8*i+(i>=2?4:0)+(i>=5?4:0)+2*first,7+2*y,2*(x-first),2,1);
+                fps93_rect(b,7+8*i+(i>=n?4:0)+(i>=n+3?4:0)+(i>=n+10?4:0)+2*first,top+3+2*y,2*(x-first),2,1);
             }
         }
         GSPGPU_FlushDataCache(b,sizeof *b);
@@ -591,6 +836,7 @@ static void upscale(void) {
     scaled_frames++;
 }
 #include "wide93.h"
+#include "fg151.h"
 static bool land_init(void) {
     /* MQ101 after character creation exceeds 65536 command words when
      * multiple skinned crowds upload their bone palettes in one frame. */
@@ -619,10 +865,20 @@ static bool land_init(void) {
     if (!screen.binary || R_FAILED(shaderProgramInit(&screen.shader)) ||
         R_FAILED(shaderProgramSetVsh(&screen.shader,&screen.binary->DVLE[0]))) return false;
     screen.matrix=shaderInstanceGetUniformLocation(screen.shader.vertexShader,"projection");
+    if (mode138) {
+        plantBin138=DVLB_ParseFile((u32 *)_binary_plants138_shbin_start,
+                                  _binary_plants138_shbin_end-_binary_plants138_shbin_start);
+        if (!plantBin138 || plantBin138->numDVLE!=2 || R_FAILED(shaderProgramInit(&plantShader138)) ||
+            R_FAILED(shaderProgramSetVsh(&plantShader138,&plantBin138->DVLE[0])) ||
+            R_FAILED(shaderProgramSetGsh(&plantShader138,&plantBin138->DVLE[1],4))) return false;
+    }
     screen.color_scale=shaderInstanceGetUniformLocation(screen.shader.vertexShader,"colorScale");
     screen.bones=shaderInstanceGetUniformLocation(screen.shader.vertexShader,"bones");
     screen.skinned=shaderInstanceGetUniformLocation(screen.shader.vertexShader,"skinned");
     screen.four=shaderInstanceGetUniformLocation(screen.shader.vertexShader,"four");
+    screen.decode=shaderInstanceGetUniformLocation(screen.shader.vertexShader,"uvDecode");
+    if (screen.decode<0 || screen.decode>=C3D_FVUNIF_COUNT) return false;
+    C3D_FVUnifSet(GPU_VERTEX_SHADER,screen.decode,1,1,1,1);
     if (screen.four<0x68) return false;
     C3D_BoolUnifSet(GPU_VERTEX_SHADER,screen.four,false);
     if (screen.bones<0 || screen.bones+90>C3D_FVUNIF_COUNT || screen.skinned<0x68) return false;
@@ -633,8 +889,20 @@ static bool land_init(void) {
              (unsigned)((sizeof(RwVertex)-sizeof(WorldVertex96))*(CAP+LAND_QUADS*LAND_NV)));
     unsigned land_bytes112=(short112?sizeof(ShortBatch112):sizeof(LandBatch))*LAND_QUADS;
     screen.buffer=linearMemAlign(land_bytes112,128);
+    if (seams131) {
+        join131=linearMemAlign(sizeof *join131,128);
+        if (!join131) return false;
+        for (unsigned e=0;e<MAX131;e++) for (unsigned j=0;j<16;j++) {
+            unsigned a=2*(EDGE131*e+j);
+            u16 indices[]={a,a+1,a+2,a+2,a+1,a+3};
+            memcpy(join131->idx+6*(16*e+j),indices,sizeof indices);
+        }
+        GSPGPU_FlushDataCache(join131->idx,sizeof join131->idx);
+    }
     OSK_LOGI("CTR112 short %u strips %u LAND bytes %u",short112,order112,land_bytes112);
-    screen.models=linearMemAlign(sizeof(ModelFrame),128);
+    stride169=8;
+    screen.models=linearMemAlign(sizeof(ModelFrame)+CAP*stride169,128);
+    if (pages170) pool170=linearMemAlign(POOL170,128);
     coarse=linearAlloc(2*LAND_NI*sizeof(u16));
     if (!coarse) return false;
     land_full96=NULL;
@@ -675,6 +943,7 @@ typedef struct {
     unsigned slot;
     bool prior;
     OskMeshLodRange range;
+    unsigned previous;
 } ModelChoice;
 static unsigned inside_parts;
 #include "clusters.h"
@@ -688,6 +957,7 @@ static unsigned tail[2],generation[2],packet_hits,packet_misses,avoided;
 typedef struct {
     Packet packet[2];
     unsigned pinned,vertices;
+    float scale169;
     bool local;
     u32 mesh,sub,offset; float world[12],sun[3],light_sun[3]; ClipBox *box; u32 first,capacity;
 } CachedPart;
@@ -697,10 +967,14 @@ static bool packet_matches96(const Packet *p,unsigned slot,unsigned first,unsign
            p->len==len && p->delta==delta && p->visible==visible;
 }
 static CachedPart cache[1024];
-typedef struct { unsigned key,first,start,end,transform; bool one_sided; } Batch;
+#include "batches171.h"
+enum { RIGID152=1u<<24 }; /* bit 22 now belongs to the texture id */
+_Static_assert(MAX_MAPS*512+511<RIGID152,"first-person flag overlaps texture id");
+#include "pages170.h"
+typedef struct { unsigned key,first,start,end,transform; bool one_sided; u8 plant; float uvScale; bool native; } Batch;
 static struct {
     Batch batches[MODEL_PARTS];
-    struct { u32 mesh,sub,key; float world[12]; } item[MODEL_PARTS];
+    struct { u32 mesh,sub,key,slot,count; float world[12],scale[3],bias[3]; } item[MODEL_PARTS];
     float planes[5][4],eye[3],sun[3],ty;
     unsigned count,nb,ni,calls,mapped,cutouts,base,lod,clip;
 } saved;
@@ -715,13 +989,13 @@ static unsigned part_hash(u32 mesh,unsigned sub,const float *w) {
 }
 // Compare the instance transform, not the draw-list address: that storage
 // is recycled every tick. Mesh invalidation also invalidates saved.count.
-static bool selected_last_frame(const OskDrawItem *d,const float *w) {
+static unsigned selected_last_frame(const OskDrawItem *d,const float *w) {
     if (!saved.count) return false;
     unsigned slot=part_hash(d->mesh,d->submesh,w);
     while (previous_slot[slot]) {
         unsigned i=previous_slot[slot]-1;
         if (saved.item[i].mesh==d->mesh && saved.item[i].sub==d->submesh &&
-            !memcmp(saved.item[i].world,w,sizeof saved.item[i].world)) return true;
+            !memcmp(saved.item[i].world,w,sizeof saved.item[i].world)) return i+1;
         slot=(slot+1)&1023;
     }
     return false;
@@ -767,6 +1041,10 @@ static unsigned claim_part(const OskDrawItem *d,const float *w,const float *sun,
 }
 
 // Return the first modified vertex, including any moved by compaction.
+static struct {
+    unsigned moved,peak,windows,avoided;
+    u64 ticks;
+} arena154;
 static unsigned reserve_vertices(ModelFrame *b,unsigned need) {
     if (need<=arena_end-cursor) return cursor;
     CachedPart *live[MODEL_PARTS];
@@ -786,7 +1064,7 @@ static unsigned reserve_vertices(ModelFrame *b,unsigned need) {
         if (end-start>largest) { largest=end-start; base=start; }
         if (i<n) start=end+live[i]->vertices;
     }
-    acquire_frame();
+    model_fence149();
     if (largest>=need) {
         cursor=base;
         arena_end=base+largest;
@@ -802,27 +1080,63 @@ static unsigned reserve_vertices(ModelFrame *b,unsigned need) {
         if (reset_boxes) box_cursor=0;
         return cursor;
     }
-    // Fragmented fallback. Ascending moves cannot clobber later sources.
-    for (unsigned i=0;i<1024;i++) if (cache[i].pinned!=epoch) cache[i].mesh=0;
+    /* A window [left,right) contains the live spans between two gaps,
+       including both gaps. Advance its left edge while enough slack remains.
+       This minimizes copied vertices in one linear pass; the full arena is
+       always a valid candidate by the selection budget. */
+    u64 then=svcGetSystemTick();
+    unsigned left=0,lo=0,hi=n,used=0,best=CAP,base154=0,end154=CAP;
+    for (unsigned right=0;right<=n;right++) {
+        unsigned end=right<n?live[right]->offset:CAP;
+        if (right) used+=live[right-1]->vertices;
+        while (left<right) {
+            unsigned begin=left?live[left-1]->offset+live[left-1]->vertices:0;
+            if (end-begin-used<need) break;
+            if (used<best || (used==best && end-begin>end154-base154)) {
+                best=used; lo=left; hi=right; base154=begin; end154=end;
+            }
+            used-=live[left++]->vertices;
+        }
+    }
+    bool reset=box_cursor>BOX_CAP*3/4;
+    for (unsigned i=0;i<1024;i++) {
+        CachedPart *c=cache+i;
+        if (!c->mesh) continue;
+        if (c->pinned!=epoch && c->offset<end154 && c->offset+c->vertices>base154)
+            c->mesh=0;
+        if (reset) c->box=NULL;
+    }
+    if (reset) box_cursor=0;
     wrap_waits++;
-    arena_end=CAP;
-    cursor=box_cursor=0;
-    for (unsigned i=0;i<n;i++) {
+    arena_end=end154;
+    cursor=base154;
+    unsigned moved=0;
+    for (unsigned i=lo;i<hi;i++) {
         CachedPart *c=live[i];
         if (cursor!=c->offset) {
             memmove(b->v+cursor,b->v+c->offset,c->vertices*sizeof b->v[0]);
-            memmove(b->uv+cursor,b->uv+c->offset,c->vertices*sizeof b->uv[0]);
+            memmove(b->uv+cursor*stride169,b->uv+c->offset*stride169,c->vertices*stride169);
+            moved+=c->vertices;
         }
         c->offset=cursor;
         cursor+=c->vertices;
-        c->box=NULL;
-        // Packet offsets are in the index bank; reuse still checks vertex delta.
+        // World-space boxes are independent of arena offsets. Packets check delta.
     }
-    retained_vertices+=cursor;
-    return 0;
+    unsigned packed=0;
+    for (unsigned i=0;i<n;i++) packed+=live[i]->vertices;
+    retained_vertices+=packed;
+    arena154.windows++;
+    arena154.avoided+=packed-best;
+    arena154.moved+=moved;
+    if (moved>arena154.peak) arena154.peak=moved;
+    arena154.ticks+=svcGetSystemTick()-then;
+    return base154;
 }
 static void invalidate_mesh(u32 mesh) {
+    if (seams131) for (unsigned i=0;i<lastCount131;i++)
+        if (last131[i].mesh==mesh) { lastCount131=0; break; }
     skin_forget93(mesh);
+    if (pool170) for (unsigned i=0;i<256;i++) if (tags170[i].mesh==mesh) tags170[i].mesh=0;
     saved.count=0;
     for (unsigned i=0;i<LAND_QUADS;i++) if (land_cache[i].mesh==mesh) land_cache[i].mesh=0;
     for (unsigned i=0;i<1024;i++) if (cache[i].mesh==mesh) cache[i].mesh=0;
@@ -832,13 +1146,17 @@ static unsigned sorted120;
 static inline __attribute__((always_inline)) void order_parts(ModelChoice **a,unsigned n,bool material) {
     static ModelChoice *tmp[2048];
     ModelChoice **src=a,**dst=tmp;
-    /* A material key is 13 texture bits and 9 coverage bits. Keep equal
+    /* A material key has a decal flag, texture id and 9 coverage bits. Keep equal
        materials in projected-area order, including across moving cameras. */
     if (sort120 && material && n>=128) {
-        _Static_assert(MAX_MAPS<=8192,"material key width");
-        for (unsigned shift=0;shift<22;shift+=8) {
+        unsigned bits=24;
+        for (unsigned shift=0;shift<bits;shift+=8) {
             u16 offsets[256]={0};
-            for (unsigned i=0;i<n;i++) offsets[(src[i]->key>>shift)&255]++;
+            for (unsigned i=0;i<n;i++) {
+                unsigned key=src[i]->key;
+                if (key>>24) bits=32;
+                offsets[(key>>shift)&255]++;
+            }
             unsigned sum=0;
             for (unsigned i=0;i<256;i++) {
                 unsigned length=offsets[i];
@@ -848,7 +1166,7 @@ static inline __attribute__((always_inline)) void order_parts(ModelChoice **a,un
             for (unsigned i=0;i<n;i++) dst[offsets[(src[i]->key>>shift)&255]++]=src[i];
             ModelChoice **swap=src; src=dst; dst=swap;
         }
-        memcpy(a,src,n*sizeof *a);
+        if (src!=a) memcpy(a,src,n*sizeof *a);
         sorted120+=n;
         return;
     }
@@ -884,6 +1202,7 @@ static ModelChoice *modelChoices111[2048];
 /* Read only the published draw list and last frame's selection. Do not
  * resolve materials, stream textures or touch GPU state on the worker. */
 static unsigned collect111(const OskAppFrame *f,float tx,float ty) {
+    u64 scan144=sample144?svcGetSystemTick():0;
     static ModelChoice records[2048];
     ModelChoice **choices=modelChoices111;
     float norm_x=sqrtf(1+tx*tx),norm_y=sqrtf(1+ty*ty);
@@ -926,26 +1245,34 @@ static unsigned collect111(const OskAppFrame *f,float tx,float ty) {
             if (depth*ty+y>radius*norm_y) mask&=~8u;
             if (depth*ty-y>radius*norm_y) mask&=~16u;
         }
-        bool prior=selected_last_frame(d,d->world?d->world:identity111);
+        unsigned previous=selected_last_frame(d,d->world?d->world:identity111);
+        bool prior=previous!=0;
         // A newcomer needs ~20% more projected radius to displace an
         // existing instance. Never bypass frustum or depth rejection.
-        float score=radius2/dist2*(prior?1.44f:1.f);
+        float score=radius2/dist2*(prior?(stable129?1.69f:1.44f):1.f);
         /* Large nearby opaque pieces first when a room exceeds the index
            budget. Size is a proxy; the draw list has no wall/floor tag. */
         if (f->interior && d->pass==OSK_PASS_OPAQUE && radius2>=160.f*160.f &&
             dist2<=radius2*2.f+2.f*640.f*640.f) score*=2.f;
-        records[count]=(ModelChoice){d,score,0,mask,dist2,scale2,x,y,depth,0,prior,{0}};
+        records[count]=(ModelChoice){d,score,0,mask,dist2,scale2,x,y,depth,0,prior,{0},previous};
         choices[count]=records+count;
         count++;
     }
+    if (sample144) {
+        u64 now=svcGetSystemTick();
+        ticks144[SCAN144]+=now-scan144;
+        scan144=now;
+    }
     order_parts(choices,count,false);
+    if (sample144) ticks144[RANK144]+=svcGetSystemTick()-scan144;
     return count;
 }
+static void build149(void *unused);
+static void flush149(void);
 static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsigned count) {
-    unsigned nv=0,ni=0,calls=0;
-    ModelFrame *b=screen.models;
+    u64 mark144=stamp144();
+    unsigned nv=0,ni=0;
     ModelChoice **choices=modelChoices111;
-    unsigned moved_first96=CAP,moved_last96=0;
     unsigned selected=0;
     if (!preload) candidates_seen+=count;
     for (unsigned i=0;i<count;i++) {
@@ -960,7 +1287,8 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
            and leave 5k vertices free even when all selections are retained. */
         if (residency121 && f->interior) limit=CAP-5000-(part->prior?0:KEEP_NV);
         // LOD shares the original vertex buffer but consumes fewer indices.
-        part->range=detail_range(h,s,d,part->dist2,part->scale2,120.f/ty,f->interior);
+        unsigned last=stable129 && part->previous?saved.item[part->previous-1].count:0;
+        part->range=detail_range(h,s,d,part->dist2,part->scale2,120.f/ty,f->interior,last);
         bool full=selected>=(f->interior?MODEL_PARTS:OUTDOOR_PARTS);
         if (full || nv+s->vertex_count>limit || part->range.index_count>MODEL_NI-ni) {
             if (preload) continue;
@@ -982,7 +1310,9 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
             while (j<dyn_fx_count && dyn_fx[j].d!=d) ++j;
             if (j<dyn_fx_count) continue;
         }
+        u64 lookup144=stamp144();
         unsigned tex=lookup_map(mat->diffuse_key);
+        split144(LOOKUP144,&lookup144);
         if (!preload && f->interior && mat->diffuse_key && !tex) indoor_maps117++;
         if (preload && mat->diffuse_key && !tex) {
             if (ctr_sky_map(mat->diffuse_key)) preload->unloaded++;
@@ -990,14 +1320,60 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
         }
         bool cut=mat->flags&OSK_MAT_ALPHA_TEST;
         if (cut && !tex) { if (!preload) alpha_skips++; continue; }
+        if (!preload && osk_synth_kind(h)==OSK_SYNTH_GRASS) {
+            const OskMeshHeader *tpl=(s->flags&PLANT138)?templates138[s->flags&63]:NULL;
+            grassParts127++;
+            grassVertices127+=tpl?tpl->vertex_count*(s->vertex_count/4):s->vertex_count;
+            grassTris127+=tpl?tpl->index_count/3*(s->vertex_count/4):part->range.index_count/3;
+            if (!tpl && grass127 && (d->submesh&1)) duplicates127+=s[-1].vertex_count;
+        }
         if (!preload) kept_parts+=choices[i]->prior;
         choices[selected]=choices[i];
-        choices[selected++]->key=tex*512+(cut?256+mat->alpha_ref:0);
+        unsigned overlay=cut && !osk_synth_kind(h)?decal142(mat,f->interior):0;
+        if (fg151.enabled && f->fp_count && first152(f,d)) overlay|=RIGID152;
+        choices[selected++]->key=overlay | (tex*512+(cut?256+mat->alpha_ref:0));
         nv+=s->vertex_count;
         ni+=part->range.index_count;
     }
     if (preload) { preload->parts=selected; return; }
+    split144(SELECT144,&mark144);
     order_parts(choices,selected,true);
+    split144(SORT144,&mark144);
+    job149.frame=f;
+    job149.count=count;
+    job149.selected=selected;
+    job149.indices=ni;
+    job149.ty=ty;
+    job149.blocked=0;
+    if (geometry149 && ctr_anim148_ready() && selected>=32 && !level_probe95 && !acquired) {
+        reset156();
+        LightEvent_Init(&job149.fence,RESET_ONESHOT);
+        job149.active=job149.needsFence=true;
+        ctr_geometry149_start(build149,NULL);
+    } else {
+        build149(NULL);
+        flush149();
+    }
+}
+static void build149(void *unused) {
+    (void)unused;
+    const OskAppFrame *f=job149.frame;
+    const bool batches171=cities171 && !f->interior && city171(f->location_form);
+    static bool previous171;
+    if (previous171!=batches171) {
+        /* A short mask cannot certify a long packet across mode changes. */
+        generation[0]++;
+        generation[1]++;
+        saved.count=0;
+        previous171=batches171;
+    }
+    float ty=job149.ty;
+    unsigned selected=job149.selected,nv=0,ni=job149.indices,calls=0;
+    unsigned moved_first96=CAP,moved_last96=0;
+    ModelFrame *b=screen.models;
+    ModelChoice **choices=modelChoices111;
+    if (job149.active) job149.start=svcGetSystemTick();
+    u64 mark144=model_stamp149();
     // lookup_map has pinned the current textures. Never retain streamer pointers.
     Batch *batches=saved.batches;
     unsigned nb=0,dirty=cursor;
@@ -1009,6 +1385,7 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
         const OskDrawItem *d=choices[i]->item;
         reuse=saved.item[i].mesh==d->mesh && saved.item[i].sub==d->submesh &&
             saved.item[i].key==choices[i]->key &&
+            saved.item[i].count==choices[i]->range.index_count &&
             !memcmp(saved.item[i].world,d->world?d->world:identity111,sizeof identity111);
     }
     unsigned write_start=0;
@@ -1037,8 +1414,37 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
     memcpy(saved.sun,f->view.sun_dir,sizeof saved.sun);
     unsigned mapped=screen.mapped,cutouts=screen.cutouts,base0=base_tri,lod0=lod_saved,clip0=clip_saved;
     unsigned need_vertices=0;
+    bool native170=pool170 && pipeline161 && !f->interior && !lighting135;
+    if (native170 && used170>POOL170*3/4) {
+        model_fence149();
+        reset170();
+        resets170++;
+    }
     static bool moved96[MODEL_PARTS];
+    /* Protect exact instances before newcomers can recycle their slots.
+       Previous indices were resolved during collection, before resetting the hash. */
+    if (pin128) for (unsigned i=0;i<selected;i++) {
+        ModelChoice *p=choices[i];
+        p->slot=1024;
+        if (!p->previous) continue;
+        unsigned slot=saved.item[p->previous-1].slot;
+        if (slot>=1024) continue;
+        CachedPart *c=cache+slot;
+        const OskDrawItem *d=p->item;
+        if (c->pinned==epoch || c->mesh!=d->mesh || c->sub!=d->submesh ||
+            memcmp(c->world,d->world?d->world:identity111,sizeof c->world)) continue;
+        c->pinned=epoch;
+        p->slot=slot;
+        const float *sun=f->view.sun_dir;
+        moved96[i]=fabsf(c->sun[0]-sun[0])>=.003f || fabsf(c->sun[1]-sun[1])>=.003f ||
+                   fabsf(c->sun[2]-sun[2])>=.003f;
+        pinned128++;
+    }
     for (unsigned i=0;i<selected;i++) {
+        if (native170 && (!i || choices[i-1]->key!=choices[i]->key) &&
+            (i+1==selected || choices[i+1]->key!=choices[i]->key) &&
+            resident170(choices[i],f->view.sun_dir)) continue;
+        if (pin128 && choices[i]->slot!=1024) continue;
         const OskDrawItem *d=choices[i]->item;
         bool moved=false;
         unsigned slot=claim_part(d,d->world?d->world:identity111,f->view.sun_dir,&moved);
@@ -1047,10 +1453,51 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
         if (!cache[slot].mesh) {
             const u8 *base=(const void *)(uintptr_t)d->mesh;
             const OskMeshHeader *h=(const void *)base;
-            need_vertices+=((const OskSubmesh *)(base+h->submesh_offset))[d->submesh].vertex_count;
+            const OskSubmesh *s=(const OskSubmesh *)(base+h->submesh_offset)+d->submesh;
+            need_vertices+=s->vertex_count;
+            cache[slot].scale169=1.f;
+            if (uv169 && !((s->flags&PLANT138) && osk_synth_kind(h)==OSK_SYNTH_GRASS)) {
+                const OskMaterial *mat=(const OskMaterial *)(base+h->material_offset)+s->material;
+                cache[slot].scale169=scale169(base+h->vertex_offset+s->vertex_first*h->vertex_stride,
+                                              s->vertex_count,h->vertex_stride,mat);
+                parts169++;
+                if (cache[slot].scale169<2048.f) wide169++;
+            }
         }
     }
     dirty=reserve_vertices(b,need_vertices);
+    model_split149(CACHE144,&mark144);
+    bool split156=job149.active && !lighting135 && need_vertices>=2048;
+    if (split156) {
+        u64 start=svcGetSystemTick();
+        unsigned offset=cursor;
+        for (unsigned i=0;i<selected;i++) {
+            ModelChoice *choice=choices[i];
+            if (choice->slot>=1024 || cache[choice->slot].mesh) continue;
+            const OskDrawItem *d=choice->item;
+            const u8 *base=(const void *)(uintptr_t)d->mesh;
+            const OskMeshHeader *h=(const void *)base;
+            const OskSubmesh *s=(const OskSubmesh *)(base+h->submesh_offset)+d->submesh;
+            if (!((s->flags&PLANT138) && osk_synth_kind(h)==OSK_SYNTH_GRASS)) {
+                const OskMaterial *mat=(const OskMaterial *)(base+h->material_offset)+s->material;
+                for (unsigned j=0;j<s->vertex_count;j+=CHUNK156) {
+                    unsigned left=s->vertex_count-j;
+                    work156.spans[work156.count++]=(Span156){h,mat,d->world?d->world:identity111,
+                        base+h->vertex_offset+(s->vertex_first+j)*h->vertex_stride,
+                        offset+j,left<CHUNK156?left:CHUNK156,cache[choice->slot].scale169};
+                }
+            }
+            offset+=s->vertex_count;
+        }
+        if (work156.count) {
+            dispatch156(b,f->view.sun_dir);
+            work156.elapsed+=svcGetSystemTick()-start;
+            /* report144 subtracts all vertex time from INDEX144. Keep the
+               inclusive packet timer running across the shared pass. */
+            u64 shared144=mark144;
+            model_split149(VERT144,&shared144);
+        } else split156=false;
+    }
     ni=0;
     for (unsigned i=0;i<selected;i++) {
         const ModelChoice *choice=choices[i];
@@ -1062,19 +1509,44 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
         const float *w=d->world?d->world:identity111;
         saved.item[i].mesh=d->mesh; saved.item[i].sub=d->submesh;
         saved.item[i].key=choice->key;
+        saved.item[i].slot=choice->slot;
+        saved.item[i].count=choice->range.index_count;
         memcpy(saved.item[i].world,w,sizeof identity111);
         unsigned pos=part_hash(d->mesh,d->submesh,w);
         while (previous_slot[pos]) pos=(pos+1)&1023;
         previous_slot[pos]=i+1;
         if (blocker_count && hidden_part(choice->x,choice->y,choice->z,
                 sqrtf(choice->scale2)*s->sphere[3]+3.f+choice->z*.002f)) {
+            /* Keep offsets identical to the preassigned spans. */
+            if (split156 && choice->slot<1024 && !cache[choice->slot].mesh) cursor+=s->vertex_count;
             occluded++;
             continue;
         }
+        if (choice->slot>=1024) {
+            if (batches171) finish171();
+            unsigned len=choice->range.index_count;
+            float det=w[0]*(w[5]*w[10]-w[6]*w[9])-w[1]*(w[4]*w[10]-w[6]*w[8])
+                      +w[2]*(w[4]*w[9]-w[5]*w[8]);
+            bool one=(probe109 || cull114) && det>0 &&
+                !(mat->flags&(OSK_MAT_TWO_SIDED|OSK_MAT_ALPHA_TEST|OSK_MAT_ALPHA_BLEND));
+            memcpy(saved.item[i].scale,h->pos_scale,3*sizeof(float));
+            memcpy(saved.item[i].bias,h->pos_bias,3*sizeof(float));
+            batches[nb++]=(Batch){choice->key,choice->slot-1024,s->vertex_count,len,i+1,one,0,2048.f,true};
+            lod_record(h,w,choice->scale2);
+            base_tri+=s->index_count/3;
+            lod_saved+=(s->index_count-len)/3;
+            ni+=len;
+            screen.mapped+=choice->key>=512;
+            screen.cutouts+=(choice->key&256)!=0;
+            calls++;
+            continue;
+        }
         CachedPart *c=cache+choice->slot;
+        unsigned plant=(s->flags&PLANT138) && osk_synth_kind(h)==OSK_SYNTH_GRASS?(s->flags&63)+1:0;
         bool moved=moved96[i] && c->mesh;
         if (!moved && c->mesh) { nv=c->offset; screen.hits++; }
         else {
+        u64 vertex144=model_stamp149();
         bool world_same=moved && !memcmp(c->world,w,sizeof c->world);
         /* Promote large moving parts once. PICA can apply their world matrix
            with the existing projection uniform on subsequent frames. */
@@ -1086,13 +1558,16 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
             sun[k]=(w[k]*f->view.sun_dir[0]+w[k+4]*f->view.sun_dir[1]+w[k+8]*f->view.sun_dir[2])/127.f;
         bool light_same=moved && fabsf(c->light_sun[0]-sun[0])<.003f &&
             fabsf(c->light_sun[1]-sun[1])<.003f && fabsf(c->light_sun[2]-sun[2])<.003f;
+        /* Promotion changes both the stride and the RGBA offset. The old
+           colours cannot be reused in place even under identical light. */
+        if ((compact130 || rgb168) && c->local && !was_local) light_same=false;
         nv=moved?c->offset:cursor;
         if (!moved) cursor+=s->vertex_count;
         c->vertices=s->vertex_count;
         if (moved) {
             transformed_parts++; transformed_vertices+=s->vertex_count;
             if (positions || !light_same) {
-                acquire_frame();
+                model_fence149();
                 if (nv<moved_first96) moved_first96=nv;
                 if (nv+s->vertex_count>moved_last96) moved_last96=nv+s->vertex_count;
             }
@@ -1108,11 +1583,29 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
             memcpy(c->light_sun,sun,sizeof c->light_sun);
         }
         const u8 *src=base+h->vertex_offset+s->vertex_first*h->vertex_stride;
-        if (positions || !light_same)
+        if (plant) {
+            /* Copy once into the fenced arena. Neither the chunk nor the
+               frame's draw list must remain live while PICA reads it. */
+            if (positions || !light_same)
+            for (unsigned j=0;j<s->vertex_count;j+=4,src+=4*h->vertex_stride) {
+                Plant138 point;
+                memcpy(&point,src,sizeof point);
+                float dot=0;
+                for (int k=0;k<3;k++) dot+=point.up[k]*sun[k];
+                float value=light95_model(dot,0)*(point.shade/255.f);
+                float shade[4]={value,value,value,1.f};
+                memcpy(b->v+nv+j,point.m,sizeof point.m);
+                memcpy(b->v+nv+j+3,shade,sizeof shade);
+            }
+        } else if ((!split156 || moved) && (positions || !light_same))
         for (u32 j=0;j<s->vertex_count;j++,src+=h->vertex_stride) {
             WorldVertex96 *v=b->v+nv+j;
             const s16 *q=(const s16 *)src;
-            if (positions) {
+            Short112 *small=compact130 && c->local?(Short112 *)(void *)(b->v+nv)+j:NULL;
+            if (positions && small) {
+                memcpy(small->xyz,q,3*sizeof(s16));
+                small->xyz[3]=1;
+            } else if (positions) {
                 float p[3];
                 for (int k=0;k<3;k++) p[k]=q[k]*h->pos_scale[k]+h->pos_bias[k];
                 if (c->local) memcpy(v->xyz,p,sizeof p);
@@ -1126,18 +1619,40 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
                 float dot=0;
                 for (int k=0;k<3;k++) dot+=normal[k]*sun[k];
                 // Approximate display-space lighting for gamma-encoded diffuse maps.
-                float light=light95_model(dot,src[11]);
-                for (int k=0;k<3;k++) v->rgba[k]=(u8)(src[16+k]*light+.5f);
-                v->rgba[3]=(mat->flags&OSK_MAT_VERTEX_ALPHA)?src[19]:255;
+                float light=lighting135?light_model135(dot,src[11]):light95_model(dot,src[11]);
+                u8 *rgba=small?small->rgba:v->rgba;
+                for (int k=0;k<3;k++) rgba[k]=(u8)(src[16+k]*light+.5f);
+                if (rgb168 && !c->local) apply168(rgba,sample168(v->xyz[0],v->xyz[1],v->xyz[2]));
+                rgba[3]=(mat->flags&OSK_MAT_VERTEX_ALPHA)?src[19]:255;
             }
             if (!moved) {
+                float uv[2];
                 for (int k=0;k<2;k++)
-                    b->uv[nv+j][k]=model_uv(((const u16 *)src)[6+k])*mat->uv_scale[k]+mat->uv_offset[k];
-                b->uv[nv+j][1]=1.f-b->uv[nv+j][1];
+                    uv[k]=model_uv(((const u16 *)src)[6+k])*mat->uv_scale[k]+mat->uv_offset[k];
+                store169(b->uv,nv+j,uv[0],1.f-uv[1],c->scale169);
             }
         }
+        model_split149(VERT144,&vertex144);
+        }
+        if (compact130 && c->local) {
+            memcpy(saved.item[i].scale,h->pos_scale,3*sizeof(float));
+            memcpy(saved.item[i].bias,h->pos_bias,3*sizeof(float));
+            packed130+=s->vertex_count;
         }
         OskMeshLodRange range=choice->range;
+        if (plant) {
+            if (batches171) finish171();
+            unsigned points=s->vertex_count/4;
+            const OskMeshHeader *tpl=templates138[plant-1];
+            unsigned start=tail[bank];
+            memcpy(b->indices[bank]+start,(const u16 *)(base+h->index_offset)+s->index_first,points*sizeof(u16));
+            tail[bank]+=points;
+            batches[nb++]=(Batch){choice->key,nv,start,start+points,0,false,(u8)plant,1.f,false};
+            ni+=points*tpl->index_count;
+            base_tri+=points*(tpl->index_count/3);
+            screen.mapped++; screen.cutouts++; calls++;
+            continue;
+        }
         base_tri+=s->index_count/3;
         lod_saved+=(s->index_count-range.index_count)/3;
         const u16 *idx=(const u16 *)(base+h->index_offset)+range.index_first;
@@ -1158,9 +1673,10 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
             }
         }
         Batch *g=nb?batches+nb-1:NULL;
-        if (!g || c->local || g->transform || g->key!=choice->key || nv<g->first || nv+s->vertex_count-g->first>65536) {
+        if (!g || g->plant || c->local || g->transform || g->key!=choice->key || nv<g->first || nv+s->vertex_count-g->first>65536 || g->uvScale!=c->scale169) {
+            if (batches171) finish171();
             g=batches+nb++;
-            *g=(Batch){choice->key,nv,tail[bank],tail[bank],c->local?i+1:0,probe109 || cull114};
+            *g=(Batch){choice->key,nv,tail[bank],tail[bank],c->local?i+1:0,probe109 || cull114,0,c->scale169,false};
         }
         /* Don't split mixed batches or change draw order. Mirrored transforms,
            foliage and cutouts keep the existing two-sided behaviour. */
@@ -1172,19 +1688,42 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
         }
         unsigned delta=nv-g->first;
         // A contiguous range with no rebasing is already a ready-to-copy span.
-        bool cacheable=clip && len<=64*GROUP_INDICES;
-        u64 visible=0;
-        if (cacheable && clip) {
-            for (unsigned j=0;j*GROUP_INDICES<len;j++)
-                if (box_visible(c->box+j,mask)) visible|=1ULL<<j;
-        } else visible=~0ULL;
+        unsigned words=(len+64*GROUP_INDICES-1)/(64*GROUP_INDICES);
+        bool cacheable=clip && words<=(batches171?WORDS171:1);
+        u64 bits[WORDS171];
+        if (!batches171 || words>WORDS171 || !words) words=1;
+        if (cacheable) {
+            unsigned groups=(len+GROUP_INDICES-1)/GROUP_INDICES;
+            bool any=false;
+            for (unsigned word=0;word<words;word++) {
+                unsigned end=(word+1)*64;
+                if (end>groups) end=groups;
+                u64 visible=0;
+                for (unsigned j=word*64;j<end;j++)
+                    if (box_visible(c->box+j,mask)) visible|=1ULL<<(j%64);
+                bits[word]=visible;
+                any|=visible!=0;
+            }
+            if (batches171 && !any) {
+                clip_saved+=len/3;
+                if (g->start==g->end) nb--;
+                continue;
+            }
+        } else {
+            bits[0]=~0ULL;
+            if (words>1) memset(bits+1,255,(words-1)*sizeof *bits);
+        }
         Packet *packet=c->packet+bank;
         bool eligible=!clip || cacheable;
         unsigned before=tail[bank],prefix=g->end-g->start;
-        bool match=eligible && packet_matches96(packet,bank,range.index_first,len,delta,visible);
+        bool match=eligible && match171(packet,bank,choice->slot,range.index_first,len,delta,bits,words);
         bool ready=match && (!prefix || packet->start==g->end);
         unsigned start,written;
         if (ready) {
+            if (batches171) {
+                runs171.prefix[runs171.count++]=packet;
+                runs171.large+=words>1;
+            }
             start=packet->start;
             written=packet->count;
             if (!prefix) g->start=start;
@@ -1196,17 +1735,19 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
         // A changed suffix must remain contiguous with its reused prefix.
         if (prefix && g->end!=before) {
             memcpy(b->indices[bank]+before,b->indices[bank]+g->start,prefix*sizeof(u16));
+            if (batches171) relocate171(g->start,before);
             avoided-=prefix;
             g->start=before;
             before+=prefix;
         }
+        if (batches171) runs171.count=0; /* appended in place, no relocation */
         unsigned ni=before;
-        cacheable=(clip || delta) && len>=GROUP_INDICES && len<=64*GROUP_INDICES;
+        cacheable=(clip || delta) && len>=GROUP_INDICES && len<=(batches171?WORDS171:1)*64*GROUP_INDICES;
         // Banks are append-only until their generation changes. The other
         // bank may still be read by PICA; neither reader modifies its bytes.
         unsigned src_bank=match?bank:(bank^1);
         const Packet *src_packet=c->packet+src_bank;
-        if (cacheable && (match || packet_matches96(src_packet,src_bank,range.index_first,len,delta,visible))) {
+        if (cacheable && (match || match171(src_packet,src_bank,choice->slot,range.index_first,len,delta,bits,words))) {
             unsigned copied=src_packet->count;
             memcpy(b->indices[bank]+ni,b->indices[src_bank]+src_packet->start,copied*sizeof(u16));
             ni+=copied;
@@ -1216,7 +1757,8 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
         } else {
         for (unsigned j=0;j<len;) {
             unsigned end=clip && j+GROUP_INDICES<len?j+GROUP_INDICES:len;
-            if (clip && (cacheable?!(visible&(1ULL<<(j/GROUP_INDICES))):!box_visible(c->box+j/GROUP_INDICES,mask))) {
+            unsigned group=j/GROUP_INDICES;
+            if (clip && (cacheable?!(bits[group/64]&(1ULL<<(group%64))):!box_visible(c->box+group,mask))) {
                 clip_saved+=(end-j)/3;
                 j=end;
             } else {
@@ -1230,67 +1772,185 @@ static void prepare_models(const OskAppFrame *f,float ty,Preload96 *preload,unsi
         start=before;
         written=ni-before;
         tail[bank]=ni;
-        if (eligible) *packet=(Packet){visible,range.index_first,len,delta,start,written,generation[bank]};
+        if (eligible) {
+            *packet=(Packet){bits[0],range.index_first,len,delta,start,written,generation[bank]};
+            if (words>1) save171(bank,choice->slot,bits,words);
+        }
         }
         g->end=start+written;
         if (!written) { if (!prefix) nb--; continue; }
         if (!f->interior && d->world) lod_record(h,w,choice->scale2);
         ni+=written;
-        if (!c->local && !detail_only && !f->interior && !(choice->key&256) &&
-            d->pass==OSK_PASS_OPAQUE && choice->score>(choice->prior?.0576f:.04f) && probes<384)
+        if (!pipeline161 && !c->local && !detail_only && !f->interior && !(choice->key&256) &&
+            d->pass==OSK_PASS_OPAQUE && choice->score>(choice->prior?(stable129?.0676f:.0576f):.04f) && probes<384)
             probe_faces(&f->view,b->v+g->first,b->indices[bank]+start,written);
         screen.mapped+=g->key>=512;
         screen.cutouts+=(g->key&256)!=0;
         calls++;
     }
+    if (batches171) finish171();
     saved.nb=nb; saved.ni=ni; saved.calls=calls;
     saved.mapped=screen.mapped-mapped; saved.cutouts=screen.cutouts-cutouts;
     saved.base=base_tri-base0; saved.lod=lod_saved-lod0; saved.clip=clip_saved-clip0;
 submit:
+    model_split149(reuse?CACHE144:INDEX144,&mark144);
+    job149.first=moved_first96;
+    job149.last=moved_last96;
+    job149.dirty=dirty;
+    job149.writeStart=reuse?tail[bank]:write_start;
+    screen.skipped+=job149.count-calls;
+    if (job149.active) {
+        if (!work156.count) LightEvent_Signal(&work156.ready);
+        job149.finish=svcGetSystemTick();
+    }
+}
+static void flush149(void) {
+    u64 mark144=stamp144();
+    ModelFrame *b=screen.models;
+    unsigned moved_first96=job149.first,moved_last96=job149.last;
+    unsigned dirty=job149.dirty,write_start=job149.writeStart;
     if (!acquired) prepared++;
-    screen.skipped+=count-calls;
     if (moved_last96>moved_first96)
         GSPGPU_FlushDataCache(b->v+moved_first96,(moved_last96-moved_first96)*sizeof b->v[0]);
     if (cursor>dirty) {
-        GSPGPU_FlushDataCache(b->uv+dirty,(cursor-dirty)*sizeof b->uv[0]);
+        GSPGPU_FlushDataCache(b->uv+dirty*stride169,(cursor-dirty)*stride169);
         GSPGPU_FlushDataCache(b->v+dirty,(cursor-dirty)*sizeof b->v[0]);
     }
-    if (calls) {
-        if (!reuse && tail[bank]>write_start)
+    if (saved.calls) {
+        if (tail[bank]>write_start)
             GSPGPU_FlushDataCache(b->indices[bank]+write_start,(tail[bank]-write_start)*sizeof(u16));
         screen.model_frames++;
-        screen.parts+=calls;
-        screen.tris+=ni/3;
+        screen.parts+=saved.calls;
+        screen.tris+=saved.ni/3;
     }
+    split144(FLUSH144,&mark144);
 }
-static void submit_models(const C3D_Mtx *mvp,bool interior) {
+static void join149(void) {
+    if (!job149.active) return;
+    u64 start=svcGetSystemTick();
+    help156();
+    ctr_geometry149_join();
+    job149.active=false;
+    assist172();
+    u64 waited=svcGetSystemTick()-start;
+    u64 wall=job149.finish-job149.start;
+    stat149.jobs++;
+    stat149.elapsed+=wall;
+    stat149.blocked+=job149.blocked;
+    stat149.fences+=!job149.needsFence;
+    stat149.join+=waited;
+    /* Time spent building before the game thread needed the result.
+       Subtract all fence time for a conservative lower bound. */
+    u64 stop=start<job149.finish?start:job149.finish;
+    if (stop>job149.start+job149.blocked)
+        stat149.overlap+=stop-job149.start-job149.blocked;
+    flush149();
+    profile.model+=svcGetSystemTick()-start;
+}
+static void submit_plants138(const C3D_Mtx *mvp) {
+    unsigned last=0,total=0;
     ModelFrame *b=screen.models;
-    bool local=false,culling=false,early=false;
+    for (unsigned i=0;i<saved.nb;i++) {
+        const Batch *g=saved.batches+i;
+        if (!g->plant) continue;
+        if (!last) {
+            C3D_BindProgram(&plantShader138);
+            C3D_FVUnifMtx4x4(GPU_GEOMETRY_SHADER,0,mvp);
+            C3D_AttrInfo *attrs=C3D_GetAttrInfo();
+            AttrInfo_Init(attrs);
+            for (int k=0;k<4;k++) AttrInfo_AddLoader(attrs,k,GPU_FLOAT,4);
+            stats138.passes++;
+        }
+        if (last!=g->plant) {
+            last=g->plant;
+            const OskMeshHeader *tpl=templates138[last-1];
+            const u8 *base=(const u8 *)tpl;
+            const OskMaterial *mat=(const void *)(base+tpl->material_offset);
+            C3D_BoolUnifSet(GPU_GEOMETRY_SHADER,0x68,tpl->vertex_count==12);
+            for (unsigned j=0;j<tpl->vertex_count;j++) {
+                const u8 *src=base+tpl->vertex_offset+j*tpl->vertex_stride;
+                const s16 *q=(const void *)src;
+                const u16 *uv=(const void *)(src+12);
+                float p[3];
+                for (unsigned k=0;k<3;k++) p[k]=q[k]*tpl->pos_scale[k]+tpl->pos_bias[k];
+                C3D_FVUnifSet(GPU_GEOMETRY_SHADER,4+3*j,p[0],p[1],p[2],1.f);
+                C3D_FVUnifSet(GPU_GEOMETRY_SHADER,5+3*j,model_uv(uv[0])*mat->uv_scale[0]+mat->uv_offset[0],
+                              1.f-(model_uv(uv[1])*mat->uv_scale[1]+mat->uv_offset[1]),0,1);
+                C3D_FVUnifSet(GPU_GEOMETRY_SHADER,6+3*j,src[16]/255.f,src[17]/255.f,src[18]/255.f,1.f);
+            }
+        }
+        C3D_BufInfo *buf=C3D_GetBufInfo();
+        BufInfo_Init(buf);
+        if (BufInfo_Add(buf,b->v+g->first,64,4,0x3210)<0) continue;
+        if (omit107!=NO_TEXTURE107) C3D_TexBind(0,&maps[g->key/512].tex);
+        C3D_AlphaTest(true,GPU_GEQUAL,g->key&255);
+        C3D_DrawElements(GPU_GEOMETRY_PRIM,g->end-g->start,C3D_UNSIGNED_SHORT,b->indices[bank]+g->start);
+        total+=g->end-g->start;
+        stats138.draws++;
+        screen.batches++;
+    }
+    if (!last) return;
+    stats138.submitted+=total;
+    if (total>stats138.peakPoints) stats138.peakPoints=total;
+    C3D_BindProgram(&screen.shader);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,screen.matrix,mvp);
+    C3D_BoolUnifSet(GPU_VERTEX_SHADER,screen.skinned,false);
+    world_layout96(true);
+}
+static void submit_models(const C3D_Mtx *mvp,bool interior,bool foreground) {
+    float scale=1;
+    ModelFrame *b=screen.models;
+    bool local=false,culling=false,early=false,overlay=false;
     DrawRun108 run={.tex=~0u,.state=~0u};
     // LAND already bound the same vertex format, shader and texture environment.
     for (unsigned i=0;i<saved.nb;i++) {
         Batch *g=saved.batches+i;
+        if (g->plant) continue;
+        if (foreground152 && !!(g->key&RIGID152)!=foreground) continue;
         unsigned nv=g->first;
-        if (run.buf) advance108(&run,nv,2);
+        bool small=g->native || (compact130 && g->transform);
+        if ((compact130 && small!=local) || scale!=g->uvScale) {
+            attributes169(true,small,g->uvScale!=1.f);
+            run.buf=NULL;
+        }
+        if (scale!=g->uvScale) {
+            scale=g->uvScale;
+            float decode=1.f/scale;
+            C3D_FVUnifSet(GPU_VERTEX_SHADER,screen.decode,decode,decode,1,1);
+            if (uv169) switches169++;
+        }
+        if (g->native) {
+            C3D_BufInfo *buf=C3D_GetBufInfo();
+            BufInfo_Init(buf);
+            if (BufInfo_Add(buf,pool170+nv,16,3,0x210)<0) continue;
+            run.buf=NULL;
+        } else if (run.buf) advance108(&run,nv,2);
         else {
             C3D_BufInfo *buf=C3D_GetBufInfo();
             BufInfo_Init(buf);
-            if (BufInfo_Add(buf,b->v+nv,sizeof b->v[0],2,0x10)<0) continue;
-            if (BufInfo_Add(buf,b->uv+nv,2*sizeof(float),1,2)<0) continue;
+            if (BufInfo_Add(buf,b->v+nv,small?sizeof(Short112):sizeof b->v[0],2,0x10)<0) continue;
+            if (BufInfo_Add(buf,b->uv+nv*stride169,stride169,1,2)<0) continue;
             run.buf=buf;
             run.first=nv;
         }
         if (g->transform) {
             const float *w=saved.item[g->transform-1].world;
             C3D_Mtx model,clip;
-            for (int r=0;r<3;r++,w+=4) model.r[r]=FVec4_New(w[0],w[1],w[2],w[3]);
+            if (small) {
+                const float *s=saved.item[g->transform-1].scale,*p=saved.item[g->transform-1].bias;
+                for (int r=0;r<3;r++,w+=4)
+                    model.r[r]=FVec4_New(w[0]*s[0],w[1]*s[1],w[2]*s[2],
+                                         w[0]*p[0]+w[1]*p[1]+w[2]*p[2]+w[3]);
+                if (!g->native) draws130++;
+            } else for (int r=0;r<3;r++,w+=4) model.r[r]=FVec4_New(w[0],w[1],w[2],w[3]);
             model.r[3]=FVec4_New(0,0,0,1);
             Mtx_Multiply(&clip,mvp,&model);
             C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,screen.matrix,&clip);
         } else if (local) C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,screen.matrix,mvp);
         local=g->transform!=0;
-        if (run.tex!=g->key/512) {
-            run.tex=g->key/512;
+        unsigned texture=texture142(g->key&~RIGID152);
+        if (run.tex!=texture) {
+            run.tex=texture;
             if (omit107!=NO_TEXTURE107) C3D_TexBind(0,&maps[run.tex].tex);
         } else skipped_tex108++;
         if (run.state!=(g->key&511)) {
@@ -1307,13 +1967,64 @@ static void submit_models(const C3D_Mtx *mvp,bool interior) {
         if (opaque!=early) C3D_EarlyDepthTest(opaque,GPU_EARLYDEPTH_GREATER,0);
         early=opaque;
         if (early) earlyDraws111++;
-        C3D_DrawElements(GPU_TRIANGLES,g->end-g->start,C3D_UNSIGNED_SHORT,b->indices[bank]+g->start);
+        if (g->key&DECAL142) {
+            if (!overlay) {
+                /* Reversed Z: move the depth comparison towards the camera
+                   by ~0.1% of distance, leaving the wall's depth intact. */
+                C3D_DepthMap(true,-1.f-1.f/1024.f,0.f);
+                C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_COLOR);
+                overlay=true;
+            }
+            u64 key=maps[texture].key;
+            if (interior) {
+                decalDraws142++;
+                dirtDraws142+=key==0x7fa5d23b753932f3ULL;
+                wallDraws142+=key==0x409a293723ac9293ULL;
+            } else exterior143++;
+            snow143+=key==0x548b390de80c2957ULL || key==0x605376e934ecbf8fULL;
+            rope143+=key==0x4bd03714b1dc0b4dULL;
+        }
+        if (g->native) {
+            C3D_DrawElements(GPU_TRIANGLES,g->end,C3D_UNSIGNED_SHORT,pool170+nv+16*g->start);
+            draws170++;
+            indices170+=g->end;
+        } else C3D_DrawElements(GPU_TRIANGLES,g->end-g->start,C3D_UNSIGNED_SHORT,b->indices[bank]+g->start);
         screen.batches++;
+    }
+    if (overlay) {
+        C3D_DepthMap(true,-1.f,0.f);
+        C3D_DepthTest(true,GPU_GREATER,GPU_WRITE_ALL);
     }
     if (early) C3D_EarlyDepthTest(false,GPU_EARLYDEPTH_GREATER,0);
     if (culling) C3D_CullFace(GPU_CULL_NONE);
     if (local) C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,screen.matrix,mvp);
+    if (scale!=1.f) C3D_FVUnifSet(GPU_VERTEX_SHADER,screen.decode,1,1,1,1);
+    if (scale!=1.f || (compact130 && local)) world_layout96(true);
+    if (mode138 && !interior && !foreground) submit_plants138(mvp);
     C3D_AlphaTest(false,GPU_ALWAYS,0);
+}
+
+static unsigned pairs152,parts152,rigid152;
+static void drawHands152(const OskAppFrame *f,const C3D_Mtx *relative,const C3D_Mtx *mvp,bool extra) {
+    if (!foreground152) return;
+    C3D_TexEnv *env=C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env,C3D_Both,GPU_PRIMARY_COLOR,GPU_TEXTURE0,0);
+    C3D_TexEnvFunc(env,C3D_Both,GPU_MODULATE);
+    world_layout96(true);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,screen.matrix,mvp);
+    unsigned before=screen.batches;
+    if (omit107!=NO_STATIC107) submit_models(mvp,f->interior,true);
+    if (extra) rigid152+=screen.batches-before;
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,screen.matrix,relative);
+    DrawRun108 run={.tex=~0u,.state=~0u};
+    for (unsigned j=0;j<handCount152;j++)
+        if (skin_submit105(dyn_arena[dyn_bank],&dyn_skin[hands152[j]],&run) && extra) parts152++;
+    if (extra) pairs152++;
+    skin_layout96(false);
+    world_layout96(false);
+    C3D_TexEnvScale(env,C3D_RGB,GPU_TEVSCALE_1);
+    C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE,GPU_ZERO,GPU_ONE,GPU_ZERO);
 }
 
 // Copy into frame-local linear storage: the streamer may evict source cells on the next tick.
@@ -1324,8 +2035,74 @@ static bool early_gpu;
 static unsigned kick_frames;
 static u64 kick_ticks;
 static unsigned remote_draws;
-static struct { u64 app,render,model,npc; float gpu; unsigned n; } profile;
+static u64 kick150_start(void) {
+    gxCmdQueue_s *queue=&__C3D_Context;
+    if (!queue->entries || !queue->callback || queue->maxEntries<16 ||
+        queue->maxEntries>1024 || queue->numEntries+10>=queue->maxEntries) {
+        early_gpu=kick150=false;
+        return 0;
+    }
+    C3D_FrameSplit(GX_CMDLIST_FLUSH);
+    gxCmdQueueRun(queue);
+    kick_frames++;
+    return svcGetSystemTick();
+}
 #include "exterior.h"
+/* Called after the frame fence and LAND submission. Use the far depth
+   range so a taller ridge cannot cover the near surface or nearby actors. */
+static void draw_join131(unsigned n,const C3D_Mtx *view,float fov) {
+    if (!n || !hz_points || !hz_colour.data) return;
+    if (n!=lastCount131 || memcmp(last131,patches131,n*sizeof *last131)) {
+        memcpy(last131,patches131,n*sizeof *last131);
+        lastCount131=n;
+        edges131=0;
+        builds131++;
+        for (unsigned i=0;i<n;i++) {
+            const Patch131 *q=patches131+i;
+            unsigned mask=exposed131(patches131,n,i);
+            const OskTerrainHeader *h=(const void *)(uintptr_t)q->mesh;
+            const u8 *src=(const u8 *)h+h->quad[q->quad].vertex_offset;
+            for (unsigned side=0;side<4;side++) {
+                float z[3];
+                if (!(mask&(1u<<side)) || !ridge131(hz_points,q->x,q->y,side,z)) continue;
+                if (edges131==MAX131) { overflow131++; continue; }
+                for (unsigned j=0;j<EDGE131;j++) {
+                    unsigned a=2*(edges131*EDGE131+j);
+                    const s16 *raw=(const void *)(src+16*sample131(side,j));
+                    WorldVertex96 *v=join131->v+a;
+                    for (int k=0;k<3;k++) v->xyz[k]=raw[k]*h->pos_scale[k]+h->pos_bias[k];
+                    memset(v->rgba,255,4);
+                    v[1]=v[0];
+                    v[1].xyz[2]=height131(z,j);
+                    float u=((v->xyz[0]/HZ_GRID-HZ_X0)*2+.5f)/1024;
+                    float t=1.f-((v->xyz[1]/HZ_GRID-HZ_Y0)*2+.5f)/1024;
+                    join131->uv[a][0]=join131->uv[a+1][0]=u;
+                    join131->uv[a][1]=join131->uv[a+1][1]=t;
+                }
+                edges131++;
+            }
+        }
+        if (edges131) {
+            unsigned nv=edges131*EDGE131*2;
+            GSPGPU_FlushDataCache(join131->v,nv*sizeof join131->v[0]);
+            GSPGPU_FlushDataCache(join131->uv,nv*sizeof join131->uv[0]);
+        }
+    }
+    if (!edges131) return;
+    C3D_BufInfo *buf=C3D_GetBufInfo();
+    BufInfo_Init(buf);
+    if (BufInfo_Add(buf,join131->v,sizeof(WorldVertex96),2,0x10)<0 ||
+        BufInfo_Add(buf,join131->uv,8,1,2)<0) return;
+    C3D_Mtx proj,clip;
+    Mtx_PerspTilt(&proj,fov,C3D_AspectRatioTop,.5f,60000,false);
+    Mtx_Multiply(&clip,&proj,view);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,screen.matrix,&clip);
+    C3D_TexBind(0,&hz_colour);
+    C3D_FogGasMode(GPU_NO_FOG,GPU_PLAIN_DENSITY,false);
+    C3D_DrawElements(GPU_TRIANGLES,edges131*16*6,C3D_UNSIGNED_SHORT,join131->idx);
+    C3D_FogGasMode(GPU_FOG,GPU_PLAIN_DENSITY,false);
+    submitted131+=edges131;
+}
 static unsigned indoor_prefetched117;
 /* Texture uploads are synchronous on CTR. Only speculate after visible
    materials, with space for a full 128x128 mip chain and no cache eviction. */
@@ -1348,6 +2125,39 @@ static void warm_room_maps117(unsigned extra) {
         }
     }
 }
+/* During exterior loading only, consider published parts outside the
+   current selection. Never keep a draw pointer across streamer updates. */
+static void warm_outside157(const OskAppFrame *f,unsigned *next,unsigned *total) {
+    unsigned count=f->draws.count;
+    if (!count || *total>=48 || reads>=map_read_limit || linearSpaceFree()<5u*1024*1024) return;
+    unsigned limit=reads+4;
+    for (unsigned n=0;n<count && n<128 && *total<48 && reads<limit && reads<map_read_limit;n++) {
+        if (*next>=count) *next=0;
+        const OskDrawItem *d=f->draws.items+(*next)++;
+        if (!d->mesh || d->lod || d->bones || d->particles ||
+            (d->pass!=OSK_PASS_OPAQUE && d->pass!=OSK_PASS_ALPHA_TEST)) continue;
+        const u8 *base=(const void *)(uintptr_t)d->mesh;
+        const OskMeshHeader *h=(const void *)base;
+        if (h->magic!=OSK_MESH_MAGIC || d->submesh>=h->submesh_count ||
+            (h->vertex_format!=OSK_VF_STATIC && h->vertex_format!=OSK_VF_STATIC_NM)) continue;
+        const OskSubmesh *s=(const OskSubmesh *)(base+h->submesh_offset)+d->submesh;
+        if (s->material>=h->material_count) continue;
+        const OskMaterial *mat=(const OskMaterial *)(base+h->material_offset)+s->material;
+        u64 key=mat->diffuse_key;
+        unsigned id=ctr_sky_map(key);
+        if (!id || maps[id].tex.data || maps[id].stamp==epoch) continue;
+        if (resident_bytes+512*1024+48*1024>map_budget110() ||
+            linearSpaceFree()<5u*1024*1024) break;
+        u64 start=svcGetSystemTick();
+        if (lookup_map_mode117(key,true)) {
+            pending157[id]=1;
+            bytes157+=map_size96(&maps[id].tex);
+            warm157++;
+            (*total)++;
+        }
+        readTicks157+=svcGetSystemTick()-start;
+    }
+}
 #include "precip93.h"
 static void acquire_frame(void) {
     if (acquired) return;
@@ -1365,7 +2175,8 @@ static void acquire_frame(void) {
             hidScanInput();
             if (hidKeysHeld()&KEY_START) svcExitProcess();
         }
-        svcSleepThread(500000);
+        polls141++;
+        svcSleepThread(shortPoll141?100000:500000);
     }
     if (screen.submitted && screen.submitted<=4) {
         OSK_LOGI("CTR91 GPU completed %u",screen.submitted);
@@ -1387,9 +2198,41 @@ static unsigned land_diffuse96(const OskTerrainQuad *quad) {
         id=lookup_map(quad->layer_keys[j]);
     return id;
 }
-static bool level_probe95;
 static bool capture_pixels96(const char *path,u8 *pixels,u16 fw,u16 fh);
+static void select168(u32 cell) {
+    if (cell==cell168) return;
+    bool old=rgb168!=NULL;
+    free(rgb168);
+    rgb168=NULL;
+    cell168=cell;
+    if (cell) {
+        FILE *file=fopen("sdmc:/3ds/OpenSK/probes168.bin","rb");
+        if (file) {
+            rgb168=read168(file,cell);
+            fclose(file);
+            OSK_LOGI("CTR168 cell %08lx grid %u step %u",(unsigned long)cell,
+                     rgb168?grid168.dims[0]*grid168.dims[1]*grid168.dims[2]:0,rgb168?grid168.step:0);
+        }
+    }
+    if (old || rgb168) {
+        saved.count=0;
+        memset(previous_slot,0,sizeof previous_slot);
+        for (unsigned i=0;i<1024;i++) cache[i].mesh=0;
+    }
+}
 static bool land_draw(const OskAppFrame *f) {
+    select168(f->interior?f->location_form:0);
+    memset(&cost155,0,sizeof cost155);
+    if (count181 && linearSpaceFree()<2560u*1024) release181(3u*1024*1024);
+    if (land155 && !(screen.submitted%60)) {
+        extern u32 __ctru_heap_size;
+        unsigned need=(unsigned)mallinfo().uordblks+5u*1024*1024;
+        if (need>__ctru_heap_size) {
+            unsigned drop=(need-__ctru_heap_size+RAW155-1)/RAW155+8;
+            trim178(drop>=slots178?0:slots178-drop);
+            OSK_LOGI("CTR178 land55 remaining %u tiles",slots178);
+        }
+    }
     if (!screen.start) screen.start=osGetTime();
     ResidentCandidate visible[RESIDENT_ACTOR_SLOTS];
     unsigned visible_count=resident_skip || omit107==NO_SKIN107?0:resident_collect(f,visible);
@@ -1415,11 +2258,15 @@ static bool land_draw(const OskAppFrame *f) {
            Fill the independent actor bank before that can happen. */
         unsigned count=0;
         if (collecting) {
+            u64 join144=stamp144();
             LightEvent_Wait(&worker109.done);
+            split144(JOIN144,&join144);
             count=worker109.count;
             staticJobs111++;
         }
+        begin172(skin172 && overlap118 && !level_probe95 && dyn_skin_count>=32 && ctr_anim148_ready());
         bool parallel=start_skin109(f);
+        if (!parallel) work172.active=false;
         if (!parallel) skin_stage105(f);
         /* A busy FX/NPC frame must not starve the room's static surfaces.
            Reserve up to two additional reads within the existing cap. */
@@ -1430,7 +2277,9 @@ static bool land_draw(const OskAppFrame *f) {
         }
         deferred118=parallel && overlap118 && !level_probe95;
         if (parallel && !deferred118) {
+            u64 join144=stamp144();
             LightEvent_Wait(&worker109.done);
+            split144(SKINWAIT144,&join144);
             work109.jobs++;
             skinJobs111++;
         }
@@ -1438,6 +2287,17 @@ static bool land_draw(const OskAppFrame *f) {
     }
     profile.model+=svcGetSystemTick()-prep-(wait_ticks-prior_wait);
     acquire_frame();
+    if (job149.active) LightEvent_Signal(&job149.fence);
+    static unsigned capture151;
+    static bool handsShot152;
+    static u8 *real151;
+    if (capture151) {
+        u16 columns=fg151.wide?800:400;
+        bool ok=capture_pixels96("sdmc:/fg151-real.bgr",real151,240,columns);
+        ok&=capture_pixels96("sdmc:/fg151-extra.bgr",lcd151.image[capture151-1],240,columns);
+        OSK_LOGI("CTR151 capture %u columns %u",ok,columns);
+        capture151=0;
+    }
     dyn_cost93.wait+=wait_ticks-prior_wait;
     /* Capture the actual transfer destination after its fence. Querying
      * the back buffer after a swap returns the preceding LSCR instead. */
@@ -1459,11 +2319,16 @@ static bool land_draw(const OskAppFrame *f) {
     }
     menu93_scene=low_target && wide93_blit;
     menu93_low=low;
-    menu93_direct=!wide && !low;
-    C3D_RenderTarget *target=wide?low_target:low?low_target:screen.top;
+    bool predict153=prepare151(f,wide,low);
+    bool occupied153=predict153 && (lcd151.held&3)==3;
+    fg151_indicator=fg151.enabled;
+    handCount152=0;
+    foreground152=fg151.valid && f->fp_count;
+    menu93_direct=!wide && !low && !predict153 && !foreground152;
+    C3D_RenderTarget *target=menu93_direct?screen.top:low_target;
     C3D_RenderTargetClear(target,C3D_CLEAR_ALL,0x93bad5ff,0);
     C3D_FrameDrawOn(target);
-    if (wide) C3D_SetViewport(0,low?WIDE93_LOW_Y:WIDE93_FULL_Y,low?WIDE93_LOW_W:WIDE93_FULL_W,
+    if (wide || predict153 || foreground152) C3D_SetViewport(0,low?WIDE93_LOW_Y:WIDE93_FULL_Y,low?WIDE93_LOW_W:WIDE93_FULL_W,
                               low?WIDE93_LOW_H:WIDE93_FULL_H);
     else if (low) C3D_SetViewport(0,192,192,320);
     C3D_BindProgram(&screen.shader);
@@ -1487,7 +2352,17 @@ static bool land_draw(const OskAppFrame *f) {
     Mtx_Multiply(&mvp,&projection,&view);
     C3D_FogGasMode(GPU_NO_FOG,GPU_PLAIN_DENSITY,false);
     unsigned phase=screen.submitted+1;
+    u64 mark155=svcGetSystemTick();
     if (!f->interior) exterior_draw(f,&view,&mvp);
+    else join149();
+    u64 kick=0;
+    if (pipeline161 && kick150 && !f->interior && !level_probe95 && !gpu_probe107 &&
+        !early_gpu && calls>0 && saved.ni>=30000) {
+        kick=kick150_start();
+        if (kick) early161++;
+    }
+    cost155.exterior=svcGetSystemTick()-mark155;
+    mark155+=cost155.exterior;
     /* Bypass world texture reads including alpha coverage. Sky, distant
        horizon, HUD and the final upscale retain their own texture passes. */
     if (omit107==NO_TEXTURE107) {
@@ -1619,6 +2494,8 @@ static bool land_draw(const OskAppFrame *f) {
         C3D_DrawElements(GPU_TRIANGLES,count,C3D_UNSIGNED_SHORT,indices);
         if (small) shortDraws112++;
         if (order112 && indices==land_full96) orderedDraws112++;
+        if (seams131) patches131[n]=(Patch131){2*h->grid_x+(int)(d->submesh&1),
+            2*h->grid_y+(int)(d->submesh>>1),d->mesh,d->submesh};
         ++n;
     }
     if (short112) world_layout96(true);
@@ -1626,27 +2503,36 @@ static bool land_draw(const OskAppFrame *f) {
         earlyDraws111+=n;
         C3D_EarlyDepthTest(false,GPU_EARLYDEPTH_GREATER,0);
     }
-    u64 kick=0;
-    if (early_gpu && n) {
-        gxCmdQueue_s *queue=&__C3D_Context;
-        if (queue->entries && queue->callback && queue->maxEntries>=16 &&
-            queue->maxEntries<=1024 && queue->numEntries+8<queue->maxEntries) {
-            // Textures and coarse indices were flushed on upload. Flush the
-            // finalized command stream too, before GX can read it.
-            C3D_FrameSplit(GX_CMDLIST_FLUSH);
-            gxCmdQueueRun(queue);
-            kick=svcGetSystemTick();
-            kick_frames++;
-        } else early_gpu=false;
-    }
+    cost155.terrain=svcGetSystemTick()-mark155;
+    mark155+=cost155.terrain;
+    if (seams131 && !f->interior && omit107!=NO_HORIZON107 && omit107!=NO_TEXTURE107)
+        draw_join131(n,&view,f->view.fov_y);
+    cost155.seams=svcGetSystemTick()-mark155;
+    if (early_gpu && n) kick=kick150_start();
     C3D_BindProgram(&screen.shader);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,screen.matrix,&mvp);
     u64 t0=svcGetSystemTick();
-    if (omit107!=NO_STATIC107) submit_models(&mvp,f->interior);
+    unsigned first144=screen.batches;
+    if (omit107!=NO_STATIC107) submit_models(&mvp,f->interior,false);
+    if (sample144) {
+        ticks144[STATIC144]+=svcGetSystemTick()-t0;
+        batches144=screen.batches-first144;
+    }
+    /* Submit a substantial opaque pass before waiting for skinning. The
+       second list keeps the original ordering, transfers and final swap. */
+    if (kick150 && !level_probe95 && screen.batches-first144>=32 &&
+        saved.ni>=30000 && !gpu_probe107) {
+        if (!kick) kick=kick150_start();
+        else if (pipeline161 && !early_gpu) C3D_FrameSplit(GX_CMDLIST_FLUSH);
+    }
     if (deferred118) {
         u64 begin118=svcGetSystemTick();
+        assist172();
         LightEvent_Wait(&worker109.done);
-        wait118+=svcGetSystemTick()-begin118;
+        join172();
+        u64 waited=svcGetSystemTick()-begin118;
+        wait118+=waited;
+        if (sample144) ticks144[SKINWAIT144]+=waited;
         work109.jobs++;
         skinJobs111++;
         late118++;
@@ -1656,23 +2542,57 @@ static bool land_draw(const OskAppFrame *f) {
     C3D_Mtx relative;
     for (int r=0;r<3;r++) view.r[r].w=0;
     Mtx_Multiply(&relative,&projection,&view);
-    dyn_draw(f,false,&relative,&mvp);
+    u64 dynamic144=stamp144();
+    dyn_draw(f,false,&relative,&mvp,foreground152);
+    split144(DYNAMIC144,&dynamic144);
     u64 t1=svcGetSystemTick();
     if (!resident_skip && omit107!=NO_SKIN107) residents_draw(f,visible,visible_count);
     profile.model+=t1-t0;
     profile.npc+=svcGetSystemTick()-t1;
     if (!f->interior) river_draw(f);
-    dyn_draw(f,true,&relative,&mvp);
+    dyn_draw(f,true,&relative,&mvp,foreground152);
     dyn_cost93.player+=dyn_body_parts-player0;
     dyn_cost93.others+=dyn_skin_parts-skins0-(dyn_body_parts-player0);
     dyn_cost93.sprites+=dyn_sprites-sprites0;
+    if (dyn_sprites-sprites0>stats138.peakSprites) stats138.peakSprites=dyn_sprites-sprites0;
     dyn_cost93.draws+=dyn_calls-calls0;
     if (omit107!=NO_PARTICLES107) precip93_draw(f);
+    mark155=svcGetSystemTick();
+    cost155.actors=mark155-t1;
+    unsigned extra151=predict153?reserve153():0;
+    if (occupied153 && extra151 && extra151!=3) fg151.late++;
+    if (extra151) {
+        C3D_RenderTarget *out=wide?wide93_top:screen.top;
+        world_layout96(false);
+        scene151_blit(out,grid151->v,grid151->uv,grid151->idx,NX151*NY151*6);
+        drawHands152(f,&relative,&mvp,true);
+        aim83();
+        C3D_FrameSplit(GX_CMDLIST_FLUSH);
+        u32 dims=GX_BUFFER_DIM(240,wide?800:400);
+        GX_DisplayTransfer(out->frameBuf.colorBuf,dims,(u32*)lcd151.image[extra151-1],
+                           dims,WIDE93_TRANSFER_FLAGS);
+        world_layout96(false);
+        fg151.generated++;
+        if (probe151 && (fg151.generated==8 ||
+            (!handsShot152 && handCount152 && pairs152>=38 && output152))) {
+            if (handCount152 && pairs152>=38) {
+                handsShot152=true;
+                OSK_LOGI("CTR152 capture %u(%u) hands %u",output152,fps93_value,handCount152);
+            }
+            capture151=extra151;
+            real151=gfxGetFramebuffer(GFX_TOP,GFX_LEFT,NULL,NULL);
+        }
+    }
     if (wide) {
         scene93_blit(wide93_top,low);
         wide93_frames++;
         if (low) scaled_frames++;
+    } else if (predict153 || foreground152) {
+        scene93_blit(screen.top,low);
+        if (low) scaled_frames++;
     } else if (low) upscale();
+    drawHands152(f,&relative,&mvp,false);
+    foreground152=false;
     aim83();
     gpu_previous_ms=C3D_GetDrawingTime();
     profile.gpu+=gpu_previous_ms;
@@ -1681,8 +2601,14 @@ static bool land_draw(const OskAppFrame *f) {
     dialogue93_before_frame_end();
     float cmd_usage=C3D_GetCmdBufUsage();
     if (cmd_usage>skin_cmd_peak) skin_cmd_peak=cmd_usage;
+    if (extra151) lcd151.submit=extra151;
     C3D_FrameEnd(GX_CMDLIST_FLUSH);
     submit_ticks=svcGetSystemTick()-submit_start;
+    cost155.output=submit_start+submit_ticks-mark155;
+    if (sample144) {
+        ticks144[END144]=submit_ticks;
+        ticks144[QUEUE144]=wait_ticks-prior_wait;
+    }
     if (n) screen.frames++;
     screen.draws+=n;
     screen.empty+=!n && parts==screen.parts;
@@ -1701,6 +2627,10 @@ static bool land_draw(const OskAppFrame *f) {
                      indoor_wait117,indoor_budget117,indoor_maps117,indoor_prefetched117);
     }
     ++screen.submitted;
+    if (!(screen.submitted%3)) {
+        if (io158.evicted<32+2*io158.hits) ahead158(f);
+        schedule158();
+    }
     if (screen.submitted<=5 || screen.submitted==30) {
         OSK_LOGI("CTR91 GPU submitted %u land %u parts %u",screen.submitted,n,screen.last_parts);
         osk_log_flush();
@@ -1747,6 +2677,7 @@ static void land_mark93(const char *step) {
     if (!home115_suspended) osk_log_flush();
 }
 static void land_shutdown(void) {
+    cancel151();
     stop_worker109();
     land_mark93("begin");
     if (screen.top) home106_prepare(false);
@@ -1763,6 +2694,12 @@ static void land_shutdown(void) {
     residents_shutdown();
     land_mark93("backdrops and residents");
     if (baked_file) fclose(baked_file);
+    OSK_LOGI("CTR181 land spare %u hits %u dropped %u",count181,hits181,drops181);
+    release181(0);
+    free(land155);
+    land155=NULL;
+    slots178=0;
+    memset(pos178,0,sizeof pos178);
     if (tiles109) linearFree(tiles109);
     for (unsigned i=0;i<BAKED_LIMIT;i++) if (baked[i].data) C3D_TexDelete(baked+i);
     osk_file_close(&map_file);
@@ -1783,10 +2720,17 @@ static void land_shutdown(void) {
     C3D_RenderTargetDelete(screen.top);
     land_mark93("targets");
     shaderProgramFree(&screen.shader);
+    if (plantBin138) {
+        shaderProgramFree(&plantShader138);
+        DVLB_Free(plantBin138);
+        plantBin138=NULL;
+    }
     DVLB_Free(screen.binary);
     land_mark93("shaders");
     linearFree(screen.buffer);
+    if (join131) { linearFree(join131); join131=NULL; lastCount131=0; }
     linearFree(screen.models);
+    if (pool170) { linearFree(pool170); pool170=NULL; reset170(); }
     linearFree(coarse);
     land_mark93("buffers");
     C3D_Fini();

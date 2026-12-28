@@ -21,7 +21,21 @@ def convert(path):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--maestro"]:
+    if sys.argv[1:2] == ["--lock"]:
+        root = Path(sys.argv[2])
+        with Image.open(root/"lock93.png") as center:
+            for side in ("left", "right"):
+                with Image.open(root/f"lock-{side}.png") as extreme:
+                    diff = ImageChops.difference(center, extreme)
+                    # The cylinder is idle. Only the pick should move.
+                    plate = diff.crop((138, 150, 240, 185))
+                    if max(ImageStat.Stat(plate).mean) > 1:
+                        raise SystemExit(f"Lock plate moved at {side}")
+                    box = diff.crop((0, 22, 400, 211)).getbbox()
+                    if not box or box[0] < 2 or box[2] > 398 or box[1] < 2 or box[3] > 187:
+                        raise SystemExit(f"Missing or clipped pick at {side}: {box}")
+                    print(f"Lock {side}: stationary plate, pick delta {box}")
+    elif sys.argv[1:2] == ["--maestro"]:
         # Ignore the FPS and compass strip. Actor motion and particle
         # seeds can differ, so report both mean error and changed area.
         root = Path(sys.argv[2])

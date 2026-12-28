@@ -11,7 +11,7 @@
  *    beam = hitscan, cone = expanding wave), contact (treated as a short stream).
  *  - Effects (MGEF archetypes): value modifiers on health/magicka/stamina (detrimental = damage, reduced by the
  *    target's resistance; restore otherwise), dual value modifiers (second AV * weight), taper (lingering damage =
- *    magnitude * taper weight over taper duration: Skyrim's "burn"), Light (point light on the caster for the
+ *    magnitude * taper weight * (1 - t / taper duration) ^ taper curve a second: Skyrim's "burn"), Light (point light on the caster for the
  *    duration), Stagger (hit event with magnitude: they stagger where they stand). All 47 archetypes of TESV.exe's table are handled;
  *    those that change the world (disarm, lock, summon, forms, ...) reach the app as an OskMagicSpecialEvent.
  *  - Conditions: the MGEF / SPEL conditions Skyrim.esm uses on spell effects are compiled into a gate per effect
@@ -49,6 +49,7 @@ extern "C" {
 #define OSK_MAGIC_MAX_PROJ 16
 #define OSK_MAGIC_MAX_TARGETS 64
 #define OSK_MAGIC_WAVE_HITS 16
+#define OSK_MAGIC_WAITS 24          /* powers used up, each with its own time (TESV.exe 0x6e9550, 0x6e9670) */
 
 enum { OSK_MAGIC_HAND_LEFT = 0, OSK_MAGIC_HAND_RIGHT = 1, OSK_MAGIC_HANDS = 2 };
 /* visual families (magic_fx palettes) */
@@ -172,7 +173,7 @@ typedef struct OskMagicEffect {
     s16 av, second_av, resist_av, skill;
     f32 magnitude, duration;
     u32 area;
-    f32 base_cost, second_av_weight, taper_weight, taper_duration;
+    f32 base_cost, second_av_weight, taper_weight, taper_curve, taper_duration;
     u32 assoc, projectile, casting_light;
     u32 sounds[OSK_MGEF_SND_COUNT];
     /* appended */
@@ -254,6 +255,7 @@ typedef struct OskMagicShout {
     f32 recovery[3];
     OskMagicSpell spells[3];
     u32 word_count;          /* levels with a spell */
+    u32 power;               /* a power in the voice slot: it recovers by itself, the voice does not wait for it nor it for the voice */
 } OskMagicShout;
 
 /* ---- formulas ---- */
@@ -446,7 +448,7 @@ typedef struct OskMagicActive {
     u8 kind, av, second_av, hostile; /* av: OSK_AV_* index (255 none) */
     u8 archetype, peak, enemies, outlives; /* outlives: goes on when its target has died; enemies: Detect Life / Dead shows only those (it has another for the rest); peak: only the strongest of its keyword and actor value counts; its delta is second_w */
     s16 skyrim_av, resist_av; /* full Skyrim AV index for RECOVER / CLOAK */
-    f32 rate;                /* VALUE: per second (signed); TAPER: amount left; RECOVER: applied delta; STATUS: mag/range */
+    f32 rate;                /* VALUE: per second (signed); TAPER: amount left (second_w its curve); RECOVER: applied delta; STATUS: mag/range */
     f32 second_w;
     f32 remaining;           /* seconds */
     f32 area;                /* CLOAK radius */
@@ -567,6 +569,7 @@ f32 osk_magic_spellfire_delay(const OskMagicSpell *s);
 typedef struct OskMagicNpcCast {
     const OskMagicSpell *spell;
     u32 caster;              /* its ref */
+    u32 by;                  /* whose doing it is: the caster's own, or whom a script blames for a thing's (osk_magic_thing_blame) */
     u8 live, ward, hand;     /* hand: OSK_MAGIC_HAND_* it comes from */
     u8 thing;                /* cast by a thing (osk_magic_thing_cast): it has no magicka to run out of */
     f32 skill;               /* the caster's skill in the spell's school (cost) */
@@ -583,7 +586,9 @@ typedef struct OskMagic {
     OskMagicCaster hand[OSK_MAGIC_HANDS];
     const OskMagicShout *shout;
     u32 words_known;         /* 0..3 (T-QUEST5: 0 = no word unlocked yet) */
-    f32 shout_cooldown;      /* seconds left */
+    f32 shout_cooldown;      /* seconds left, of what is in the voice slot (wait_of) */
+    u32 wait_of;             /* 0 the voice (all shouts share it), else the power's form */
+    struct { u32 of; f32 left; } waits[OSK_MAGIC_WAITS]; /* the others that are not ready yet */
     f32 shout_hold;          /* seconds the shout input has been held */
     u8 shout_level_last, ready, dual_cast, both_hands; /* both_hands: that cast is of a spell for both hands (master spells) */
     f32 dual_origin[3], dual_dir[3]; /* converged palm midpoint & aim while dual_cast is active */
@@ -668,6 +673,11 @@ int osk_magic_equip(OskMagic *m, int hand, const OskMagicSpell *spell);
 void osk_magic_set_shout(OskMagic *m, const OskMagicShout *shout, u32 words_known);
 void osk_magic_set_targets(OskMagic *m, const OskCombatCapsule *caps, const u32 *ids, u32 n);
 void osk_magic_update(OskMagic *m, const OskMagicFrameIn *in);
+/* Seconds that go by without being played (waiting, sleeping, a journey): what recovers has recovered, what lasts is over. */
+void osk_magic_time_passes(OskMagic *m, f32 seconds);
+/* Seconds until a power (or with 0 the voice) is ready again, and setting them. */
+f32 osk_magic_wait_left(const OskMagic *m, u32 of);
+void osk_magic_wait_set(OskMagic *m, u32 of, f32 seconds);
 /* The player's capsule this frame, so that what NPCs cast can strike the player (id 0). NULL: none. */
 void osk_magic_set_player_capsule(OskMagic *m, const OskCombatCapsule *c);
 /* What a spell costs an NPC of `skill` in its school (osk_magic_npc_skill_cost; Skyrim's caster cost, not the player's). */
@@ -682,6 +692,8 @@ int osk_magic_npc_cast(OskMagic *m, const OskMagicSpell *s, u32 caster, int hand
 /* The same from a thing: a trap, or a point a script casts from (Spell.Cast, RemoteCast). It costs nothing; `caster` is who
  * is held to have cast it (0 the player, who is then not struck), and whom osk_magic_npc_stop ends it for. */
 int osk_magic_thing_cast(OskMagic *m, const OskMagicSpell *s, u32 caster, const f32 origin[3], const f32 dir[3], f32 hold);
+/* What `caster` holds now is `by`'s doing (0 the player): whom it strikes takes it from him, only he himself from the thing. */
+void osk_magic_thing_blame(OskMagic *m, u32 caster, u32 by);
 /* Moves an NPC's held cast (hand < 0: all its hands) with its hand and aim; left >= 0: casts that much longer. */
 void osk_magic_npc_aim(OskMagic *m, u32 caster, int hand, const f32 origin[3], const f32 dir[3], f32 left);
 /* Ends the caster's held casts (all its hands: hand < 0; every NPC's: caster 0). */

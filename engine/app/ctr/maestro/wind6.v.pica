@@ -1,0 +1,16 @@
+; Static vertex stream, wind weight times instance amplitude in w.
+.out pos position
+.out tint color
+.out uv texcoord0
+.proc main
+    mov r0, v0
+    mul r1.x, c4.x, v0.w
+    add r0.x, r0.x, r1.x
+    dph pos.x, r0, c0
+    dph pos.y, r0, c1
+    dph pos.z, r0, c2
+    dph pos.w, r0, c3
+    mov tint, v1.zzzw
+    mov uv, v1
+    end
+.end

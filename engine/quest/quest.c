@@ -322,6 +322,9 @@ RefState *osk_q_ref(OskQuestSys *qs, u32 form, int create) {
             r->form = form;
             if (form >= OSK_DYN_REF_BASE && form < qs->next_dyn) r->flags = RS_DYNAMIC | RS_DELETED; /* its row was given back: it stays deleted */
             qs->ref_used++;
+#ifdef OSK_CTR
+            mark176(qs,i);
+#endif
             return r;
         }
     }
@@ -332,6 +335,7 @@ int osk_q_ref_gone(const OskQuestSys *qs, u32 form) {
     const RefState *r = osk_q_ref((OskQuestSys *)qs, form, 0);
     return r ? (r->flags & RS_DELETED) != 0 : form >= OSK_DYN_REF_BASE && form < qs->next_dyn;
 }
+static int ref_placed(const OskQuestSys *qs, u32 form);
 /* A long game creates and deletes references all the time (ambushes, visitors, summons), and each kept its row for good:
  * the table filled up late in the main quest, and from then on nothing could be moved, disabled or created. The rows that
  * say nothing go back when it gets that far: deleted creations (an id below next_dyn without a row is one) and references
@@ -347,6 +351,9 @@ static void ref_row_remove(OskQuestSys *qs, u32 i) { /* open addressing: the row
         if (((j - home) & m) >= ((j - i) & m)) { qs->refs[i] = qs->refs[j]; i = j; }
     }
     memset(&qs->refs[i], 0, sizeof qs->refs[i]);
+#ifdef OSK_CTR
+    if (i<8192) qs->occupied176[i>>5]&=~(1u<<(i&31));
+#endif
     qs->ref_used--;
 }
 u32 osk_q_refs_reclaim(OskQuestSys *qs) {
@@ -381,6 +388,10 @@ static void refs_make_room(OskQuestSys *qs, u32 used) {
     OSK_LOGI("quest: reference state table %u -> %u slots (%u used)", (unsigned)qs->ref_cap, (unsigned)cap, (unsigned)qs->ref_used);
     qs->refs = t;
     qs->ref_cap = cap;
+#ifdef OSK_CTR
+    memset(qs->occupied176,0,sizeof qs->occupied176);
+    if (cap<=8192) for (u32 j=0;j<cap;j++) if (t[j].form) mark176(qs,j);
+#endif
     qs->refs_own = 1;
 }
 
@@ -401,6 +412,9 @@ static u32 kv_slot_hash(const KvSlot *s) {
 
 /* Removes slot i (linear probing: the probe chain behind it moves up, so no tombstones are needed). */
 static void kv_remove_at(OskQuestSys *qs, u32 i) {
+#ifdef OSK_CTR
+    qs->abilityValid176=0; /* closing a hole can move unrelated abilities */
+#endif
     u32 m = qs->kv_cap - 1;
     if (qs->kv[i].kind == KV_LEGACY && qs->kv_legacy) qs->kv_legacy--;
     memset(&qs->kv[i], 0, sizeof qs->kv[i]);
@@ -421,6 +435,9 @@ static KvSlot *kv_insert_raw(OskQuestSys *qs, const KvSlot *src) {
     for (u32 j = kv_slot_hash(src) & m, n = 0; n < qs->kv_cap; j = (j + 1) & m, n++)
         if (!qs->kv[j].kind) {
             qs->kv[j] = *src;
+#ifdef OSK_CTR
+            if (src->kind==KV_ABILITY) qs->abilityValid176=0;
+#endif
             qs->kv_used++;
             if (src->kind == KV_LEGACY) qs->kv_legacy++;
             return &qs->kv[j];
@@ -434,6 +451,9 @@ static void kv_make_room(OskQuestSys *qs, u32 used) {
     KvSlot *t = (KvSlot *)calloc(cap, sizeof *t), *old = qs->kv;
     if (!t) return;
     qs->kv = t;
+#ifdef OSK_CTR
+    qs->abilityValid176=0;
+#endif
     qs->kv_cap = cap;
     qs->kv_used = 0;
     for (u32 i = 0; i < was; i++) if (old[i].kind) kv_insert_raw(qs, &old[i]);
@@ -478,6 +498,9 @@ u32 *osk_q_kv(OskQuestSys *qs, u32 kind, u32 a, u32 b, int create) {
             ns.kind = (u16)kind, ns.a = a, ns.b = b, ns.val = old;
             KvSlot *d = had ? kv_insert_raw(qs, &ns) : s; /* the removal may have moved the chain */
             if (!had) { *s = ns; qs->kv_used++; }
+#ifdef OSK_CTR
+            if (kind==KV_ABILITY) qs->abilityValid176=0;
+#endif
             return d ? &d->val : NULL;
         }
     }
@@ -708,14 +731,15 @@ void osk_quest_door_set_open(OskQuestSys *qs, u32 ref, int open) {
 }
 u32 osk_quest_door_gen(const OskQuestSys *qs) { return qs->door_gen; }
 
-int osk_quest_ref_disabled(const OskQuestSys *qs, u32 ref) {
+int osk_quest_ref_disabled(const OskQuestSys *qs, u32 ref) { return osk_quest_ref_disabled_or(qs, ref, 0); }
+int osk_quest_ref_disabled_or(const OskQuestSys *qs, u32 ref, int placed) {
     int invert = 0;
     for (int depth = 0; ref && depth < 8; depth++) {
         const RefState *r = osk_q_ref((OskQuestSys *)qs, ref, 0);
         if (osk_q_ref_gone(qs, ref)) return invert ? 0 : 1;
         if (r && (r->flags & RS_DISABLED_SET)) return ((r->flags & RS_DISABLED) != 0) ^ invert;
         const OskRecRefLoc *l = osk_q_refl(qs, ref);
-        if (!l) return invert;
+        if (!l) return (!depth && placed) ^ invert;
         if (!l->enable_parent) return ((l->flags & OSK_REFL_INITIALLY_DISABLED) != 0) ^ invert;
         /* enable parent: same state as the parent, or the opposite with flag 0x1 */
         invert ^= (int)(l->enable_flags & 1u);
@@ -949,13 +973,41 @@ static const OskRecQust *qrow(const OskQuestSys *qs, u32 quest, int *idx) {
     return i < 0 ? NULL : &qs->qrows[i];
 }
 
-int osk_q_alias_filled_index(const OskQuestSys *qs, u32 quest, u32 alias_id, u32 *abs_index) {
+static int alias_linear176(const OskQuestSys *qs, u32 quest, u32 alias_id, u32 *abs_index) {
     const OskRecQust *q = qrow(qs, quest, NULL);
     if (!q) return 0;
     const OskRecQuestAlias *a = (const OskRecQuestAlias *)osk_q_list(qs->t.qust, q->aliases, 16);
     for (u32 i = 0; i < q->aliases.count; i++)
         if (a[i].id == alias_id) { *abs_index = q->aliases.first + i; return 1; }
     return 0;
+}
+
+int osk_q_alias_filled_index(const OskQuestSys *qs, u32 quest, u32 alias_id, u32 *abs_index) {
+#ifdef OSK_CTR
+    if (lookup176 && quest) {
+        /* QUST rows are immutable. Never cache alias_fill or the actor. */
+        OskQuestSys *q=(OskQuestSys *)qs;
+        u32 i=(quest*61u+alias_id)&255u;
+        if (q->aliases176[i].quest==quest && q->aliases176[i].alias==alias_id) {
+            aliasHits176++;
+            *abs_index=q->aliases176[i].slot;
+            if (lookup176==2) {
+                u32 original=0;
+                int ok=alias_linear176(qs,quest,alias_id,&original);
+                checks176++;
+                if (!ok || original!=*abs_index) { errors176++; *abs_index=original; return ok; }
+            }
+            return 1;
+        }
+        aliasMiss176++;
+        if (!alias_linear176(qs,quest,alias_id,abs_index)) return 0;
+        q->aliases176[i].quest=quest;
+        q->aliases176[i].alias=alias_id;
+        q->aliases176[i].slot=*abs_index;
+        return 1;
+    }
+#endif
+    return alias_linear176(qs,quest,alias_id,abs_index);
 }
 
 u32 osk_quest_alias_ref(const OskQuestSys *qs, u32 quest, u32 alias_id) {
@@ -2180,6 +2232,11 @@ void osk_q_scripts_anew(OskQuestSys *qs, u32 ref) {
     if (qs->n_oninit != OSK_SCR_NONE) osk_script_send_event(qs->vm, osk_script_obj(ref, 0), qs->n_oninit, NULL, 0);
 }
 
+/* a thing with a place in the world's data; people hear it from the pass over who is there (osk_quest_actor_here) */
+static int ref_placed(const OskQuestSys *qs, u32 form) {
+    const OskRecRefLoc *l = osk_q_refl(qs, form);
+    return l ? !(l->flags & OSK_REFL_ACTOR) : osk_q_trig_row(qs, form) >= 0;
+}
 int osk_quest_vm_attach_on_demand(void *user, OskScriptVM *vm, u32 form, u16 alias) {
     OskQuestSys *qs = ((OskQuestVmUser *)user)->sys;
     if (!qs || !qs->bind) return 0;
@@ -2203,7 +2260,14 @@ int osk_quest_vm_attach_on_demand(void *user, OskScriptVM *vm, u32 form, u16 ali
         if (!bf || bf->kind == OSK_SCR_BK_ACTI || bf->kind == OSK_SCR_BK_NPC_) return 0;
     }
     if (!r) r = osk_q_ref(qs, form, 1);
-    if (!r || (r->flags & (1u << 31))) return 0; /* tried before */
+    if (!r) return 0;
+    if (r->flags & (1u << 31)) { /* tried before */
+        /* Whatever touches it now, it has to hear first that it loaded: load events are handed out a few an update, and
+         * one who arrives inside a trigger's volume set that off before its turn came (the Dark Brotherhood's word wall
+         * keeps itself in a variable on OnLoad, and taught nothing). */
+        if ((!(r->flags & RS_LOADED) || r->flags & RS_LOADED_OFF) && ref_placed(qs, form) && osk_q_ref_loaded(qs, form)) osk_q_ref_load(qs, form);
+        return 0;
+    }
     r->flags |= 1u << 31;
     const u32 base = osk_q_scripts_base(qs, form);
     u32 n = base ? osk_script_attach_reference(vm, qs->bind, form, base) : osk_script_attach_bound(vm, qs->bind, form);
@@ -2217,7 +2281,8 @@ int osk_quest_vm_attach_on_demand(void *user, OskScriptVM *vm, u32 form, u16 ali
     /* a placed ref first touched (trigger, activation, property) while its cell is loaded: its scripts get the OnLoad
      * the cell load would have sent (trigger scripts cache their quest there), queued before the touching event */
     const int made = form >= OSK_DYN_REF_BASE && base && osk_q_form_type(qs, form) == OSK_FOURCC('R', 'E', 'F', 'R'); /* what a script put here (the College's rupture) has it too; people get it in the AI's pass */
-    if (n > 0 && (made || osk_q_refl(qs, form) || osk_q_trig_row(qs, form) >= 0) && osk_q_ref_loaded(qs, form)) {
+    if (n > 0 && ref_placed(qs, form) && !osk_q_ref_loaded(qs, form)) osk_q_ref_told(qs, form, 0); /* (it hears it when somebody comes) */
+    else if (n > 0 && (made || osk_q_refl(qs, form) || osk_q_trig_row(qs, form) >= 0) && osk_q_ref_loaded(qs, form)) {
         /* T-QUEST2: + OnCellLoad (puzzle pieces set their state there; disabled refs get it too, not OnLoad) */
         if (qs->n_onload != OSK_SCR_NONE && !osk_quest_ref_disabled(qs, form))
             osk_script_send_event(vm, osk_script_obj(form, 0), qs->n_onload, NULL, 0);
@@ -2230,7 +2295,9 @@ int osk_quest_vm_attach_on_demand(void *user, OskScriptVM *vm, u32 form, u16 ali
 }
 void osk_q_ref_told(OskQuestSys *qs, u32 ref, int loaded) {
     RefState *r = osk_q_ref(qs, ref, 0);
-    if (r) r->flags = (r->flags & ~(u32)(RS_LOADED | RS_UNLOADED)) | (loaded ? RS_LOADED : RS_UNLOADED);
+    if (!r) return;
+    r->flags = (r->flags & ~(u32)(RS_LOADED | RS_UNLOADED | RS_LOADED_SAVE | RS_LOADED_OFF)) | (loaded ? RS_LOADED : RS_UNLOADED);
+    if (loaded && osk_quest_ref_disabled(qs, ref)) r->flags |= RS_LOADED_OFF;
 }
 /* The player's crosshair is on it: outdoors a thing's scripts start when it is first touched, and what they do as it loads
  * (BlockActivation on the chopping blocks: no wood without an axe) came too late for that first use. */
@@ -2298,7 +2365,7 @@ static void save_ext(OskQuestSys *qs, QW *w) {
     for (u32 i = 0; i < OSK_Q_MAX_SCENES; i++) if (qs->scenes[i].scene) qw(w, &qs->scenes[i], sizeof(SceneRun));
     QRuntimeSave rt;
     memset(&rt, 0, sizeof rt);
-    rt.fx_clock = qs->fx_clock, rt.los_t = qs->los_t;
+    rt.fx_clock = (f32)qs->fx_clock, rt.los_t = qs->los_t;
     rt.player_controls = qs->player_controls, rt.ntied = qs->ntied, rt.npose = qs->npose, rt.ntrig_in = qs->ntrig_in;
     rt.nriders = qs->nriders, rt.ntethers = qs->ntethers, rt.nidle_play = qs->nidle_play, rt.nsummons_rr = qs->summon_rr;
     rt.nbreak = qs->break_rr | qs->nbreak_self << 16, rt.nxact = qs->nxact, rt.npending = qs->npending_trigs;
@@ -2388,7 +2455,9 @@ OSK_STATIC_ASSERT(sizeof(RefState) / 4u <= 16u, "RefState words");
 static void qw_ref(QW *w, const RefState *s) {
     u32 v[REF_WORDS];
     u16 set = 0;
-    memcpy(v, s, sizeof v);
+    RefState r = *s;
+    r.flags &= ~(u32)RS_LOADED_SAVE; /* (of this session) */
+    memcpy(v, &r, sizeof v);
     for (u32 i = 0; i < REF_WORDS; i++) set |= (u16)((v[i] != 0u) << i);
     qw(w, &set, 2);
     for (u32 i = 0; i < REF_WORDS; i++) if (v[i]) qw32(w, v[i]);
@@ -2546,6 +2615,10 @@ OskResult osk_quest_load(OskQuestSys *qs, const void *data, u32 size) {
     qs->run_gen++;
     memset(qs->refs, 0, (size_t)qs->ref_cap * sizeof(RefState));
     memset(qs->kv, 0, (size_t)qs->kv_cap * sizeof(KvSlot));
+#ifdef OSK_CTR
+    memset(qs->occupied176,0,sizeof qs->occupied176);
+    qs->abilityValid176=0;
+#endif
     qs->invfilt_flst_dirty = 1;
     osk_q_perks_changed();
     qs->ref_used = qs->ref_kept = qs->kv_used = qs->kv_legacy = 0;
@@ -2605,7 +2678,12 @@ OskResult osk_quest_load(OskQuestSys *qs, const void *data, u32 size) {
         RefState rs;
         qr_ref(&r, version, &rs);
         RefState *d = r.bad || !rs.form ? NULL : osk_q_ref(qs, rs.form, 1);
-        if (d) *d = rs;
+        if (d) {
+            if (rs.flags & RS_LOADED) rs.flags |= RS_LOADED_SAVE;
+            /* scripts that began while it was away, in a version that did not note that they have to be told */
+            else if (rs.flags & 1u << 31 && !(rs.flags & (RS_DYNAMIC | RS_DELETED)) && ref_placed(qs, rs.form)) rs.flags |= RS_UNLOADED;
+            *d = rs;
+        }
         else if (!r.bad) nlost++;
     }
     u32 nkv = qr32(&r);

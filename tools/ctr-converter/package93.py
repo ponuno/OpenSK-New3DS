@@ -17,9 +17,11 @@ ctr = root/"engine/app/ctr"
 # deep enough for installations directly under the drive root.
 shutil.copyfile(ctr/"bake55.py",scripts/"bakes/bake55.py")
 for src in (*(Path(__file__).with_name(n) for n in ("options95.py","cache95.py","verify95.py")),
-            root/"scripts/convert_all.py",Path(__file__).with_name("portable93.py"),
+            root/"scripts/convert_all.py",root/"scripts/pak_missing.py",Path(__file__).with_name("portable93.py"),
             Path(__file__).with_name("world95.py"),Path(__file__).with_name("skin95.py"),
-            Path(__file__).with_name("fx95.py"),
+            Path(__file__).with_name("fx95.py"),Path(__file__).with_name("spatial165.py"),
+            Path(__file__).with_name("buried167.py"),
+            Path(__file__).with_name("probes168.py"),
             root/"tools/oskc/skyline.py",root/"tools/oskc/ridges.py",
             *(ctr/n for n in ("pack93.py","title93.py","title_dragon93.py","index58.py","maps110.py","hud95.py",
                               "magic88.py","panels88.py","radar88.py"))):
@@ -58,7 +60,7 @@ subprocess.run([dest/"python/python.exe", "-I", "-B", "-c",
 if (dest/"bin/ffmpeg.exe").exists() and not (dest/"licenses/ffmpeg.txt").is_file():
     sys.exit("Include the FFmpeg license and build/source information in licenses/ffmpeg.txt")
 for n in ("bin/osk-tex.exe","bin/osk-audio.exe","OpenSK.exe","python/python.exe","bin/osk-maps.exe","bin/osk-light95.exe","bin/osk-ctr.exe","bin/osk-hud.exe","bin/osk-world.exe",
-          "bin/osk-skin95.exe","bin/osk-batch.exe","bin/osk-collision.exe","bin/osk-worldmap.exe","bin/osk-navmesh.exe","bin/osk-navroute.exe"):
+          "bin/osk-skin95.exe","bin/osk-batch.exe","bin/osk-pvs.exe","bin/osk-collision.exe","bin/osk-worldmap.exe","bin/osk-navmesh.exe","bin/osk-navroute.exe"):
     if not (dest/n).is_file():
         sys.exit("Missing "+n)
 archive = root/"build/OpenSK-3DS-Windows-x64.zip"

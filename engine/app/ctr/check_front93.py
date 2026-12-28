@@ -106,6 +106,7 @@ def main():
     assert cfg.get("voice") == "10", cfg
     assert cfg.get("look_pct") == "100" and cfg.get("fps") == "0",cfg
     assert cfg.get("subtitles") == "0",cfg
+    assert cfg.get("fg") == "1",cfg
 
     OUT.mkdir(parents=True, exist_ok=True)
     tops, bots = {}, {}

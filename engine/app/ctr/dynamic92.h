@@ -51,7 +51,6 @@ typedef struct {
     /* A pose changes XYZ every frame. Keep cached colours out of those
        cache lines, and UVs independent of lighting changes. */
     float skin_v[DYN_SKIN_NV][3];
-    u8 extra[DYN_EXTRA_NV][4];
     u8 skin_rgba[DYN_SKIN_NV][4];
     float skin_uv[DYN_SKIN_NV][2];
     u16 skin_idx[DYN_SKIN_NI];
@@ -61,8 +60,10 @@ typedef struct {
     RwVertex ptc_v[DYN_PTC_NV];
     float ptc_uv[DYN_PTC_NV][2];
     u16 ptc_idx[6 * DYN_PTC_SPRITES];
+    u8 extra[][4];
 } DynArena;
 
+static unsigned extra163,extended163,large163,small163;
 static DynArena *dyn_arena[2];
 static unsigned dyn_bank, dyn_skin_nv, dyn_skin_ni, dyn_fx_nv, dyn_fx_ni;
 static unsigned skin_slots[2];
@@ -106,11 +107,17 @@ static bool dyn_init(void) {
         skin_weight93[i]=i*(1.f/255.f);
         skin_unit93[i]=i/255.f;
     }
+    extra163=skin163?DYN_SKIN_NV:DYN_EXTRA_NV;
+retry163:
     for (int i = 0; i < 2; i++) {
-        dyn_arena[i] = linearMemAlign(sizeof(DynArena), 128);
+        dyn_arena[i] = linearMemAlign(sizeof(DynArena)+extra163*sizeof dyn_arena[i]->extra[0], 128);
         if (!dyn_arena[i]) {
             for (int j = 0; j < i; j++) linearFree(dyn_arena[j]);
             dyn_arena[0] = dyn_arena[1] = NULL;
+            if (extra163>DYN_EXTRA_NV) {
+                extra163=DYN_EXTRA_NV;
+                goto retry163;
+            }
             return false;
         }
         dyn_ptc_indices(dyn_arena[i]);
@@ -474,7 +481,7 @@ static unsigned dyn_face_draws,dyn_skin_tints,dyn_hair_draws;
 /* Reuse the attributes already in this bank only if the previous draw
    occupied the same range. A shorter frame invalidates its unused tail. */
 typedef struct {
-    u32 mesh,sub,vo,io,tex,mask,lod_offset;
+    u32 mesh,sub,vo,io,tex,mask,lod_offset,probe;
     u8 tint[4],actor[4],shade,gpu;
     float sun[3];
 } SkinStamp93;
@@ -534,9 +541,7 @@ static void skin_forget93(u32 mesh) {
 
 /* Quantization is identical for the entire mesh. Fold it into each bone
    matrix once, rather than decode the position for every vertex. */
-static unsigned skin_positions93(float dst[][3],const u8 *src,unsigned count,
-                                const OskMeshHeader *h,float m[][12],unsigned pal,
-                                const Skin95Ref *refs) {
+static void fold172(const OskMeshHeader *h,float m[][12],unsigned pal) {
     for (unsigned i=0;i<pal;i++) for (int r=0;r<3;r++) {
         float *p=m[i]+4*r;
         for (int k=0;k<3;k++) {
@@ -544,6 +549,10 @@ static unsigned skin_positions93(float dst[][3],const u8 *src,unsigned count,
             p[k]*=h->pos_scale[k];
         }
     }
+}
+static unsigned skin_positions93(float dst[][3],const u8 *src,unsigned count,
+                                const OskMeshHeader *h,float m[][12],unsigned pal,
+                                const Skin95Ref *refs) {
     unsigned rigid=0;
     if (refs) {
         for (unsigned j=0;j<count;j++) {
@@ -590,6 +599,7 @@ static unsigned skin_positions93(float dst[][3],const u8 *src,unsigned count,
     }
     return rigid;
 }
+#include "skin172.h"
 /* actor.c emits the same sort depth for the head, clothing and body even
  * when they have separate transforms. Reserve both passes before drawing. */
 static const Skin95Range *skin_plan96[DYN_SKIN_CHOICES];
@@ -707,6 +717,16 @@ static SkinDraw105 skin_draw105[DYN_SKIN_CHOICES];
    subsequently folds mesh quantization into comb, so cache a fresh copy. */
 static struct {const float *bone,*world; float rows[12];} bones119[128];
 static unsigned reused119;
+static unsigned checked132,hits132;
+/* Separate equipment palettes contain copies of the same matrix. Hash
+   rotation and translation, then verify every byte before sharing rows. */
+static unsigned slot132(const float *b,const float *w) {
+    u32 a,x,y;
+    memcpy(&a,b,sizeof a);
+    memcpy(&x,b+3,sizeof x);
+    memcpy(&y,b+7,sizeof y);
+    return ((a^(x*31u)^y^(u32)((uintptr_t)w>>4))*2654435761u)>>25;
+}
 static bool dyn_skin_item(DynArena *a, const DynChoice *c, const OskAppFrame *f) {
     SkinDraw105 *draw=&skin_draw105[c-dyn_skin];
     draw->count=0;
@@ -740,25 +760,6 @@ static bool dyn_skin_item(DynArena *a, const DynChoice *c, const OskAppFrame *f)
     const float *w = d->world ? d->world : identity;
     const float *bones = d->bones;
     float comb[OSK_SKIN_MAX_PALETTE][12];
-    for (unsigned j = 0; j < pal; j++) {
-        const float *b = bones + 12 * (lod ? base[lod->offset+j] : j);
-        unsigned slot=((uintptr_t)b>>4)&127;
-        if (attributes119 && bones119[slot].bone==b && bones119[slot].world==w) {
-            memcpy(comb[j],bones119[slot].rows,sizeof comb[j]);
-            reused119++;
-            continue;
-        }
-        for (int r = 0; r < 3; r++) for (int k = 0; k < 4; k++) {
-            float v = w[r * 4] * b[k] + w[r * 4 + 1] * b[4 + k] +
-                      w[r * 4 + 2] * b[8 + k] + (k == 3 ? w[r * 4 + 3]-f->view.cam_pos[r] : 0.f);
-            comb[j][r * 4 + k] = v;
-        }
-        if (attributes119) {
-            bones119[slot].bone=b;
-            bones119[slot].world=w;
-            memcpy(bones119[slot].rows,comb[j],sizeof comb[j]);
-        }
-    }
     DynFxMat q;
     if (!(h->flags&OSK_MESH_F_MATANIM) && !(mat->flags&OSK_MAT_EFFECT) &&
         mat->shader_class!=OSK_SHADER_EFFECT) {
@@ -799,7 +800,13 @@ static bool dyn_skin_item(DynArena *a, const DynChoice *c, const OskAppFrame *f)
     /* Compare against the last actual relight, so small changes accumulate.
        A 0.02 change in unit sun direction changes the diffuse multiplier
        by at most 0.009 for a unit normal. */
-    bool hit=uv_hit && skin_light96(stamp,c,sun);
+    u32 probe=0;
+    if (rgb168 && !portrait && !effect && d->world) {
+        probe=sample168(w[3],w[7],w[11]+80.f);
+        skins168++;
+        if (probe) lit168++;
+    }
+    bool hit=uv_hit && stamp->probe==probe && skin_light96(stamp,c,sun);
     skin_slot++;
     skin_vertices+=s->vertex_count;
     if (!idx_hit) {
@@ -810,7 +817,33 @@ static bool dyn_skin_item(DynArena *a, const DynChoice *c, const OskAppFrame *f)
     /* Two-weight LODs fit the same 12 bytes as a CPU-skinned float3.
        Keep effects, morph previews and large palettes on the CPU. */
     bool gpu=stable && pal && pal<=30 && s->vertex_count>=48 && skin_gpu_bones+pal<=SKIN_BONES105 &&
-        (refs || dyn_skin_nv+s->vertex_count<=DYN_EXTRA_NV);
+        (refs || dyn_skin_nv+s->vertex_count<=extra163);
+    bool shared173=gpu && gpu173 && work172.active;
+    if (!shared173) for (unsigned j = 0; j < pal; j++) {
+        const float *b = bones + 12 * (lod ? base[lod->offset+j] : j);
+        unsigned slot=matrices132?slot132(b,w):((uintptr_t)b>>4)&127;
+        if (matrices132) checked132++;
+        if ((attributes119 || matrices132) && bones119[slot].world==w &&
+            (bones119[slot].bone==b || (matrices132 && !memcmp(bones119[slot].bone,b,12*sizeof(float))))) {
+            if (matrices132) hits132++;
+            memcpy(comb[j],bones119[slot].rows,sizeof comb[j]);
+            reused119++;
+            continue;
+        }
+        for (int r = 0; r < 3; r++) for (int k = 0; k < 4; k++) {
+            float v = w[r * 4] * b[k] + w[r * 4 + 1] * b[4 + k] +
+                      w[r * 4 + 2] * b[8 + k] + (k == 3 ? w[r * 4 + 3]-f->view.cam_pos[r] : 0.f);
+            comb[j][r * 4 + k] = v;
+        }
+        if (attributes119 || matrices132) {
+            bones119[slot].bone=b;
+            bones119[slot].world=w;
+            memcpy(bones119[slot].rows,comb[j],sizeof comb[j]);
+        }
+    }
+    if (gpu && !refs && dyn_skin_nv+s->vertex_count>DYN_EXTRA_NV) extended163+=s->vertex_count;
+    if (!gpu && stable && pal>30) large163+=s->vertex_count;
+    if (!gpu && stable && s->vertex_count<48) small163+=s->vertex_count;
     bool packed_hit=uv_hit && stamp->gpu;
     const bool unchanged119=gpu && packed_hit;
     /* A change in draw order shifts the entire packed suffix. Recover
@@ -824,7 +857,7 @@ static bool dyn_skin_item(DynArena *a, const DynChoice *c, const OskAppFrame *f)
             probes119++;
             const SkinStamp93 *st=&skin_stamps[prev][i];
             if (st->mesh!=d->mesh || st->sub!=d->submesh ||
-                st->lod_offset!=(lod?lod->offset:0) || !skin_light96(st,c,sun)) continue;
+                st->lod_offset!=(lod?lod->offset:0) || st->probe!=probe || !skin_light96(st,c,sun)) continue;
             if (!uv_hit) {
                 memcpy(outuv,old->skin_uv+st->vo,s->vertex_count*sizeof *outuv);
                 if (!skin_dirty_v) skin_first_v=dyn_skin_nv;
@@ -858,37 +891,28 @@ static bool dyn_skin_item(DynArena *a, const DynChoice *c, const OskAppFrame *f)
         C3D_FVec *rows=skin_rows105+3*skin_gpu_bones;
         draw->bone=skin_gpu_bones;
         skin_gpu_bones+=pal;
-        for (unsigned j=0;j<pal;j++) for (unsigned r=0;r<3;r++) {
-            const float *p=comb[j]+4*r;
-            *rows++=FVec4_New(p[0]*scl[0],p[1]*scl[1],p[2]*scl[2],
-                              p[3]+p[0]*bias[0]+p[1]*bias[1]+p[2]*bias[2]);
-        }
-        if (!packed_hit && !refs) {
-            for (unsigned j=0;j<s->vertex_count;j++) {
-                const u8 *v=src+j*h->vertex_stride;
-                u8 *dst=(u8*)outv[j],*extra=a->extra[dyn_skin_nv+j];
-                memcpy(dst,v,8);
-                for (unsigned k=0;k<4;k++) {
-                    u8 *pair=k<2?dst+8:extra;
-                    pair[k&1]=v[24+k]<pal?3*v[24+k]:0;
-                    pair[2+(k&1)]=v[28+k];
-                }
+        u8 (*extra)[4]=refs?NULL:a->extra+dyn_skin_nv;
+        if (!packed_hit && !refs) extra_end96=dyn_skin_nv+s->vertex_count;
+        if (shared173) {
+            Job173 job={rows,bones,w,f->view.cam_pos,lod?base+lod->offset:NULL,
+                        src,h,refs,outv,extra,pal,packed_hit?0:s->vertex_count};
+            queue173(&job);
+        } else {
+            for (unsigned j=0;j<pal;j++) for (unsigned r=0;r<3;r++) {
+                const float *p=comb[j]+4*r;
+                *rows++=FVec4_New(p[0]*scl[0],p[1]*scl[1],p[2]*scl[2],
+                                  p[3]+p[0]*bias[0]+p[1]*bias[1]+p[2]*bias[2]);
             }
-            extra_end96=dyn_skin_nv+s->vertex_count;
-        }
-        if (!packed_hit && refs) for (unsigned j=0;j<s->vertex_count;j++) {
-            const Skin95Ref *ref=refs+j;
-            u8 *dst=(u8 *)outv[j];
-            memcpy(dst,src+ref->source*h->vertex_stride,8);
-            dst[8]=3*ref->bone[0];
-            dst[9]=ref->weight[1]?3*ref->bone[1]:dst[8];
-            dst[10]=ref->weight[0];
-            dst[11]=ref->weight[1];
+            if (!packed_hit) pack173(outv,extra,src,h->vertex_stride,refs,s->vertex_count,pal);
         }
     }
     if (hit) {
         skin_cached+=s->vertex_count;
-        if (!gpu) skin_rigid+=skin_positions93(outv,src,s->vertex_count,h,comb,pal,refs);
+        if (!gpu) {
+            fold172(h,comb,pal);
+            if (!queue172(outv,src,s->vertex_count,h,comb,pal,refs))
+                skin_rigid+=skin_positions93(outv,src,s->vertex_count,h,comb,pal,refs);
+        }
     } else {
     if (!skin_dirty_rgba) skin_first_rgba=dyn_skin_nv;
     skin_dirty_rgba=dyn_skin_nv+s->vertex_count;
@@ -901,6 +925,7 @@ static bool dyn_skin_item(DynArena *a, const DynChoice *c, const OskAppFrame *f)
     memcpy(stamp->tint,d->tint,4);
     memcpy(stamp->actor,d->actor_tint,4);
     memcpy(stamp->sun,sun,sizeof sun);
+    stamp->probe=probe;
     float tint[3];
     if (colorize) {
         osk_material_tint(mat,tint);
@@ -988,6 +1013,7 @@ static bool dyn_skin_item(DynArena *a, const DynChoice *c, const OskAppFrame *f)
                     rgb[k2]*=.5f*diffuse[k2]+tint[k2]*(1.f-diffuse[k2]);
             }
             for (int k2 = 0; k2 < 3; k2++) rgba[j][k2]=(u8)(rgb[k2]<1.f?rgb[k2]*255.f+.5f:255.f);
+            if (probe) apply168(rgba[j],probe);
             float a = (mat->flags & OSK_MAT_VERTEX_ALPHA) ? skin_unit93[src[19]] : 1.f;
             if (q.s.alpha > 0.f || (q.touched & (1u << OSK_MATANIM_ALPHA))) a *= q.s.alpha;
             rgba[j][3]=(u8)(a<1.f?a*255.f+.5f:255.f);
@@ -1409,8 +1435,8 @@ static void skin_stage105(const OskAppFrame *f) {
     u64 start=svcGetSystemTick();
     dyn_bank ^= 1;
     end119=first119=0;
+    if (attributes119 || matrices132) memset(bones119,0,sizeof bones119);
     if (attributes119) {
-        memset(bones119,0,sizeof bones119);
         memset(heads119,0,sizeof heads119);
         for (unsigned j=skin_slots[dyn_bank^1];j--;) {
             const SkinStamp93 *st=&skin_stamps[dyn_bank^1][j];
@@ -1429,11 +1455,20 @@ static void skin_stage105(const OskAppFrame *f) {
         if ((c->d->pass==OSK_PASS_TRANSLUCENT || c->through)==pass)
             dyn_skin_item(dyn_arena[dyn_bank],c,f);
     }
+    if (work172.active) consume172(&work172.core2);
     u64 ticks=svcGetSystemTick()-start;
     dyn_cost93.stage+=ticks;
     dyn_cost93.skin+=ticks;
 }
-static void dyn_draw(const OskAppFrame *f, bool translucent,const C3D_Mtx *relative,const C3D_Mtx *world) {
+/* The app marks the exact first-person draw range, excluding third-person
+ * bodies and NPCs. Save indices into the already skinned, fenced arena. */
+static bool first152(const OskAppFrame *f,const OskDrawItem *d) {
+    return (unsigned)(d-f->draws.items)-f->fp_first < f->fp_count;
+}
+static u16 hands152[DYN_SKIN_CHOICES];
+static unsigned handCount152;
+static void dyn_draw(const OskAppFrame *f, bool translucent,const C3D_Mtx *relative,const C3D_Mtx *world,
+                     bool separate) {
     if (!dyn_ready) return;
     DynArena *a=dyn_arena[dyn_bank];
     u64 start93=svcGetSystemTick(),split93;
@@ -1447,6 +1482,7 @@ static void dyn_draw(const OskAppFrame *f, bool translucent,const C3D_Mtx *relat
         for (unsigned i = 0; i < dyn_skin_count && dyn_skin_parts - skin0 < DYN_SKIN_PARTS; i++) {
             const OskDrawItem *d = dyn_skin[i].d;
             if (d->pass == OSK_PASS_TRANSLUCENT || dyn_skin[i].through) continue;
+            if (separate && first152(f,d)) { hands152[handCount152++]=i; continue; }
             skin_submit105(a, &dyn_skin[i],&run);
         }
         if (run.colorize) C3D_TexEnvScale(C3D_GetTexEnv(0),C3D_RGB,GPU_TEVSCALE_1);
@@ -1463,8 +1499,9 @@ static void dyn_draw(const OskAppFrame *f, bool translucent,const C3D_Mtx *relat
         world_layout96(true);
         for (unsigned i = 0; i < dyn_skin_count; i++) {
             const OskDrawItem *d = dyn_skin[i].d;
-            if (d->pass == OSK_PASS_TRANSLUCENT || dyn_skin[i].through)
-                skin_submit105(a, &dyn_skin[i],&run);
+            if (d->pass != OSK_PASS_TRANSLUCENT && !dyn_skin[i].through) continue;
+            if (separate && first152(f,d)) { hands152[handCount152++]=i; continue; }
+            skin_submit105(a, &dyn_skin[i],&run);
         }
         if (run.colorize) C3D_TexEnvScale(C3D_GetTexEnv(0),C3D_RGB,GPU_TEVSCALE_1);
         skin_layout96(false);

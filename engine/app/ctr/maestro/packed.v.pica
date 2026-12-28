@@ -1,0 +1,13 @@
+; One float4 per vertex: xyz in clip space, brightness in w.
+.constf unit(0,1,0,0)
+.out pos position
+.out tint color
+.proc main
+    mov r0, v0
+    mov r0.w, unit.y
+    mov pos, r0
+    mov r1, v0.wwww
+    mov r1.w, unit.y
+    mov tint, r1
+    end
+.end

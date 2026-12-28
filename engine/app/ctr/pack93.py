@@ -2,7 +2,7 @@
 CORE = "records actor_records ui_records quest_ai env roomenv doors physics navmesh navroute"
 PACKS = ("sky stars skyfx anims anims_turn ragdoll fpcam horses werewolf killmoves tails "
          "player_anims player_moves player_skin arrows bows combatsnd actors actors_npc "
-         "actors_static emittance snow effpal particles magicfx")
+         "actors_static wardrobe emittance snow effpal particles magicfx")
 
 def payloads(root):
     return {

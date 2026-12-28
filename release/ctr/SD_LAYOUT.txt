@@ -10,6 +10,7 @@ sdmc:/
       world_tamriel_batched.osk
       interiors.osk
       meshes.osk
+      wardrobe.osk              additional armour and clothing
       maps58.idx
       maps58.bin
       maps110.bin               adaptive ETC1/ETC1A4

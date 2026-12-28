@@ -246,7 +246,15 @@ static void poly84(int id,const SwfQuad *q) {
     if (layout86) {
         float x=(q->x[0]+q->x[2])*.5f,y=(q->y[0]+q->y[2])*.5f;
         float sx=1,sy=1,ox=0,oy=0;
-        if (tab83==MAGIC83 || tab83==ITEMS83) {
+        if (ui_swf.menu==&swf_menu_container) {
+            /* The selected row is at y=279. Keep the two columns when
+               browsing categories; the item card lives on the touch screen. */
+            bool item=osk_ui_swf_item()!=0;
+            if (x>390 || y>480 || (item && x<157)) return;
+            sx=sy=item?2.55f:2.4f;
+            ox=item?-157*sx:0;
+            oy=240-279*sy;
+        } else if (tab83==MAGIC83 || tab83==ITEMS83) {
             // Both films anchor their scrolling columns at the outside edge.
             if ((tab83==ITEMS83?x:960-x)>390 || y>480) return;
             if (inspect86 && (tab83==ITEMS83?x:960-x)<157) return;
@@ -581,11 +589,15 @@ static void menu84_inner(u32 held,u32 down,const circlePosition *test_look) {
             if (tab83==MAP83 && osk_ui_map_view(&v)) terrain84(&v);
             clear_card86();
             bool prop=osk_ui_screen()==OSK_UI_LOCK || osk_ui_screen()==OSK_UI_BOOK;
-            inspect86=(prop || tab83==MAGIC83 || tab83==ITEMS83) && prepare86(&in);
+            inspect86=(prop || osk_ui_screen()==OSK_UI_CONTAINER || tab83==MAGIC83 || tab83==ITEMS83) && prepare86(&in);
             if (prop && inspect86) preview86();
             layout86=true;
             osk_ui_swf_draw();
             layout86=false;
+            if (ui_swf.menu==&swf_menu_container && osk_ui_swf_item() && *card.name) {
+                SwfQuad marker={.x={60,74,60,46},.y={244,258,272,258},.rgba=0xff91cce6};
+                poly84(0,&marker);
+            }
             if (!prop && inspect86) preview86();
             osk_ui_swf_draw_box();
             if (vertices84>0) {
@@ -623,7 +635,8 @@ static void menu84_inner(u32 held,u32 down,const circlePosition *test_look) {
             rule83(190);
             pad_button93(4,154,L93(cancel));
             pad_button93(162,154,L93(ok));
-        } else if (tab83==REQUEST93) request_panel93();
+        } else if (tab83==REQUEST93 && osk_ui_screen()==OSK_UI_CONTAINER) loot_card93();
+        else if (tab83==REQUEST93) request_panel93();
         else if (tab83==JOURNAL83) journal83(journal_quest84());
         else if (tab83==SKILLS83) skills95_card();
         else card86();

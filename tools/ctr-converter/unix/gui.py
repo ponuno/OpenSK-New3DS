@@ -18,7 +18,7 @@ root.title("OpenSK · New Nintendo 3DS")
 form = ttk.Frame(root, padding=18)
 form.pack(fill="both", expand=True)
 form.columnconfigure(1, weight=1)
-form.rowconfigure(6, weight=1)
+form.rowconfigure(7, weight=1)
 fields = {}
 events = queue.Queue()
 busy = False
@@ -68,6 +68,14 @@ def start(verify):
     cmd = [sys.executable, "-u", str(Path(__file__).with_name(script)), "--output", out]
     if not verify:
         cmd += ["--data", data, "--profile", profile, "--text", text, "--voice", voice]
+        if pvs.get():
+            cmd.append("--pvs")
+        if spatial.get():
+            cmd.append("--spatial")
+        if probes.get():
+            cmd.append("--probes")
+        if terrain.get() != "Off":
+            cmd.extend(["--terrain-batches", terrain.get()])
     busy = True
     status.set("Verifying…" if verify else "Converting…")
     for button in buttons:
@@ -92,13 +100,25 @@ def refresh():
 
 
 status = tk.StringVar(value="Ready")
-ttk.Label(form, textvariable=status).grid(row=5, column=0, sticky="w")
+ttk.Label(form, textvariable=status).grid(row=6, column=0, sticky="w")
+pvs = tk.BooleanVar()
+spatial = tk.BooleanVar()
+options = ttk.Frame(form)
+options.grid(row=5, column=0, columnspan=3, sticky="w", pady=6)
+probes = tk.BooleanVar()
+terrain = tk.StringVar(value="Off")
+ttk.Checkbutton(options, text="City visibility (slow)", variable=pvs).grid(row=0,column=0,sticky="w")
+ttk.Checkbutton(options, text="Spatial (beta)", variable=spatial).grid(row=0,column=1,sticky="w")
+ttk.Checkbutton(options, text="Light probes (beta)", variable=probes).grid(row=0,column=2,sticky="w")
+ttk.Label(options, text="Terrain batches (beta)").grid(row=1,column=0,sticky="w")
+ttk.Combobox(options, state="readonly", values=("Off","cut","both"), width=9,
+             textvariable=terrain).grid(row=1,column=1,sticky="w")
 buttons = [ttk.Button(form, text=name, command=lambda i=i: start(i))
            for i, name in enumerate(("Convert", "Verify"))]
 for i, button in enumerate(buttons):
-    button.grid(row=5, column=i+1, sticky="e", pady=8)
+    button.grid(row=6, column=i+1, sticky="e", pady=8)
 log = tk.Text(form, height=13, width=76, wrap="word")
-log.grid(row=6, column=0, columnspan=3, sticky="nsew")
+log.grid(row=7, column=0, columnspan=3, sticky="nsew")
 root.protocol("WM_DELETE_WINDOW", lambda: messagebox.showinfo("OpenSK", "Wait for the current task to finish.")
               if busy else root.destroy())
 refresh()

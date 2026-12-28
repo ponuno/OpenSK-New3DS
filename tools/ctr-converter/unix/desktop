@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+unset PYTHONHOME PYTHONPATH PYTHONSTARTUP
+export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1
+export TCL_LIBRARY="$root/python/lib/tcl9.0" TK_LIBRARY="$root/python/lib/tk9.0"
+export PATH="$root/bin:/usr/bin:/bin"
+case "${1:-}" in
+    ""|-psn_*) script=gui.py; set -- ;;
+    --verify) script=verify95.py; shift ;;
+    --probe) script=options95.py; shift ;;
+    *) script=portable93.py ;;
+esac
+exec "$root/python/bin/python3.12" -u "$root/scripts/$script" "$@"

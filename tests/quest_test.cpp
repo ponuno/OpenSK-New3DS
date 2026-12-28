@@ -564,6 +564,15 @@ static void test_q3(Env &e) {
     CHECK(!osk_quest_ref_moved(qs, REF_CHEST, p, rot, &w, &c));
     u32 placed = osk_q_place(qs, STAT, REF_MARKER);
     CHECK(placed && osk_quest_ref_moved(qs, placed, p, rot, &w, &c) && p[0] == 300.f && p[1] == 200.f && w == 0x3C && c == 0);
+    {   // somebody a script had put down goes on with his day: he is no longer kept to that place; what a script made is
+        RefState *r = osk_q_ref(qs, ACHR_BOSS, 1);
+        r->flags |= RS_MOVED;
+        CHECK(osk_quest_ref_moved(qs, ACHR_BOSS, p, rot, &w, &c));
+        osk_quest_ref_went_on(qs, ACHR_BOSS);
+        CHECK(!osk_quest_ref_moved(qs, ACHR_BOSS, p, rot, &w, &c));
+        osk_quest_ref_went_on(qs, placed);
+        CHECK(osk_quest_ref_moved(qs, placed, p, rot, &w, &c));
+    }
 
     // kills: dead flag, GetDeadCount, KILL story event, counted once
     osk_quest_q3_stats(qs, &q3);
@@ -1028,7 +1037,7 @@ static void test_levelled_hostility(Env &e) {
     nested.template_form = 0x51F1, nested.template_flags = 0xFFF;                                 // a list of a list
     near_by = partly, near_by.ai[0] = 0, near_by.ai[1] = 2;                                       // Unaggressive, Average: "LvlForswornMissileAggro1024"
     bandit.ai[0] = 2, bandit.ai[1] = 4;
-    deer.ai[6] = 1;                                                                               // Cowardly: flees
+    deer.ai[6] = 1, deer.aggro_radius = 1500;                                                                             // Cowardly: flees
     horker.ai[0] = 1, horker.ai[1] = 2, horker.ai[6] = 1;                                         // no radius in the record
     worker.ai[0] = 1, worker.ai[1] = 4;                                                           // Aggressive, no enemy: a guard
     static std::vector<u8> t = oskr_table<OskRecNpc>(OSK_FOURCC('N', 'P', 'C', '_'), {{0x5100, lvl}, {0x5101, partly}, {0x5102, nested},
@@ -1087,8 +1096,21 @@ static void test_levelled_hostility(Env &e) {
     CHECK(osk_quest_actor_aggro_range(e.qs, ref, 0x5112, 1024.f) == 1024.f); // older paks: no radius
     as(0x5111);
     CHECK(osk_quest_actor_hostile_as(e.qs, ref, 0x5111) == 0);
+    CHECK(osk_quest_actor_shies(e.qs, ref, 0x5111) == 1500.f); // a deer: runs from who comes near
+    as(0x5101);
+    CHECK(osk_quest_actor_shies(e.qs, ref, 0x5101) == 0.f); // (this one attacks)
     as(0x5113);
+    CHECK(osk_quest_actor_shies(e.qs, ref, 0x5113) == 0.f);
     CHECK(osk_quest_actor_hostile_as(e.qs, ref, 0x5113) == 0 && osk_quest_actor_aggro_range(e.qs, ref, 0x5113, 1024.f) == 0.f);
+    { // a script gives a deer courage and takes it (WIThief, DA02, the spriggans' animals); its record says nothing then
+        const u32 deer = 0xF0007A;
+        if (RefState *r = osk_q_ref(e.qs, deer, 1)) r->flags |= RS_DYNAMIC, r->base = 0x5111;
+        CHECK(osk_quest_confidence(e.qs, deer, 0x5111) < 2);
+        osk_quest_actor_value_set(e.qs, deer, "Confidence", OSK_QAV_SET, 3.f);
+        CHECK(osk_quest_confidence(e.qs, deer, 0x5111) == 3 && osk_quest_actor_shies(e.qs, deer, 0x5111) == 0.f);
+        osk_quest_actor_value_set(e.qs, deer, "Confidence", OSK_QAV_SET, 0.f);
+        CHECK(osk_quest_confidence(e.qs, deer, 0x5111) == 0 && osk_quest_actor_shies(e.qs, deer, 0x5111) == 1500.f);
+    }
     // a script set it on the player: from as far as it sees
     as(0x5101);
     osk_quest_actor_combat_state(e.qs, ref, OSK_PLAYER_REF, 1);
@@ -2085,7 +2107,8 @@ static void test_mq101_triggers_and_scenes() {
     {
         f32 hp[3];
         CHECK(osk_quest_ref_position(qs, REF_HADVAR, hp, nullptr, nullptr));
-        osk_quest_sys_set_player(qs, (const f32[3]){hp[0] + 20000.f, hp[1], hp[2]}, 0x3C, 0);
+        const f32 away[3] = {hp[0] + 20000.f, hp[1], hp[2]};
+        osk_quest_sys_set_player(qs, away, 0x3C, 0);
         // one condition without its variable's name marks the whole function unknown; that must not end every other wait
         const u32 unk15 = qs->unknown_funcs[15], unk14 = qs->unknown_funcs[14];
         qs->unknown_funcs[15] = OSK_CF_GET_STAGE_DONE;
@@ -2098,7 +2121,8 @@ static void test_mq101_triggers_and_scenes() {
         qs->unknown_funcs[14] = unk14;
         CHECK(osk_quest_scene_playing(qs, SC_AWAIT) && !osk_quest_scene_playing(qs, SC_EITHER));
         CHECK(osk_quest_ref_position(qs, REF_HADVAR, hp, nullptr, nullptr));
-        osk_quest_sys_set_player(qs, (const f32[3]){hp[0] + 200.f, hp[1], hp[2]}, 0x3C, 0);
+        const f32 back[3] = {hp[0] + 200.f, hp[1], hp[2]};
+        osk_quest_sys_set_player(qs, back, 0x3C, 0);
         step(30);
         CHECK(!osk_quest_scene_playing(qs, SC_AWAIT));
     }

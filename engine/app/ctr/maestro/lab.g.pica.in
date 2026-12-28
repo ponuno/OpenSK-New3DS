@@ -1,0 +1,35 @@
+; The host selects the input layout at build time. An invocation always
+; receives three positions. Corner z is a marker, restored before output.
+.gsh @layout
+.entry triangle
+.constf k(0,1,-0.5,0)
+.out pos position
+.out tint color
+.proc triangle
+    mov r0, @c
+    cmp k.x, lt, lt, r0.z
+    jmpc cmp.x, corner
+    setemit 0
+    mov pos, @a
+    mov tint, k.xxxy
+    emit
+    setemit 1
+    mov pos, @b
+    mov tint, k.xxxy
+    emit
+corner:
+    ifu b0
+        setemit 2, prim inv
+    .else
+        setemit 2, prim
+    .end
+    mov r0.z, k.z
+    mov pos, r0
+    ifu b15
+        mov tint, k.xyxy
+    .else
+        mov tint, k.yxxy
+    .end
+    emit
+    end
+.end

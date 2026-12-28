@@ -32,8 +32,13 @@ bash engine/app/ctr/skills95.sh "$out"
 compile() {
     local src=$1 obj="$out/${1//\//_}.o"
     local extra=()
-    if [[ $src == engine/world/*.c ]]; then extra=(-O2); fi
-    if [[ $src == engine/app/app.c ]]; then src=$out/app.ctr.c; extra=(-iquote engine/app); fi
+    # Select before substituting the patched CTR sources. Keep normal FP
+    # semantics: quest conditions and collision tests rely on them.
+    case "$src" in
+        engine/world/*.c|engine/app/*.c|engine/actor/*.c|engine/quest/*.c|engine/combat/*.c|engine/game/player_body.c)
+            extra=(-O2);;
+    esac
+    if [[ $src == engine/app/app.c ]]; then src=$out/app.ctr.c; extra+=(-iquote engine/app); fi
     case "$src" in engine/ui/ui_box.c|engine/ui/ui_swf_skills.c) src="$out/${src##*/}";; esac
     local buttons="engine/app/ctr/buttons93-${src##*/}.patch"
     if [[ $src == engine/actor/actor.c ]]; then buttons=engine/app/ctr/maps95-actor.patch; fi

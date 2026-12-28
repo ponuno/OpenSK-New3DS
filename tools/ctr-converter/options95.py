@@ -25,6 +25,10 @@ def arguments(parser):
     parser.add_argument("--text", choices=["Auto", *TEXT_LANGUAGES], default="Auto")
     parser.add_argument("--voice", choices=["Off", "Original", *CODES], default="Off")
     parser.add_argument("--rebuild", action="store_true")
+    parser.add_argument("--pvs", action="store_true", help="Precompute visibility for the five walled cities (optional, may take hours on CPU)")
+    parser.add_argument("--spatial", action="store_true", help="Experimental: cluster static triangles and atlas compatible textures")
+    parser.add_argument("--probes", action="store_true", help="Experimental baked interior RGB light probes")
+    parser.add_argument("--terrain-batches", choices=("cut","both"), help="Experimental Tamriel static batches: prune buried faces, optionally split visible parts")
     parser.add_argument("--redo", action="append", choices=cache95.VERSIONS, default=[])
 
 
@@ -162,8 +166,21 @@ def convert(c, stages, args, vita):
         stages.append(("world", c.stage_full_world))
     stages.insert(next(i for i, (n, _) in enumerate(stages) if n == "world")+1,
                   ("textures", c.stage_textures95))
+    if args.terrain_batches or "buried167" in args.redo:
+        import buried167
+        after_light = next(i for i, (n, _) in enumerate(stages) if n=="light95")+1
+        stages.insert(after_light, ("buried167", lambda: buried167.bake(c.out,c.echo,args.terrain_batches!="cut")))
+    if args.spatial or "spatial" in args.redo:
+        import spatial165
+        after_maps = next(i for i, (n, _) in enumerate(stages) if n == "maps")+1
+        stages.insert(after_maps, ("spatial", lambda: spatial165.bake(c.out, c.echo)))
     if args.voice != "Off":
         stages.append(("voices", c.stage_voices95))
+    if args.probes or "probes168" in args.redo:
+        import probes168
+        stages.append(("probes168",lambda: probes168.bake(c.out,c.echo)))
+    if args.pvs or "pvs" in args.redo:
+        stages.append(("pvs", c.stage_pvs))
     message = f"Profile: {args.profile}; text: {c.lang}; voice: {args.voice}"
     c.echo(message)
     print(message, flush=True)
@@ -171,7 +188,12 @@ def convert(c, stages, args, vita):
         cache95.run(c, stages, args, vita.STAGE_FORMAT)
     except vita.StageFail as error:
         raise ValueError(f"Conversion failed. Details: {c.log.name}") from error
-    return list(VOICE_FILES) if args.voice != "Off" else []
+    optional = list(VOICE_FILES) if args.voice != "Off" else []
+    if args.probes or "probes168" in args.redo:
+        optional.append("probes168.bin")
+    if args.pvs or "pvs" in args.redo:
+        optional.append("pvs.osk")
+    return optional
 
 
 def publish(out, work, names):
@@ -194,7 +216,7 @@ def publish(out, work, names):
             previous = verify95.entries(out)
         except ValueError:
             previous = {}
-        for name in (*VOICE_FILES, "letters.osk"):
+        for name in (*VOICE_FILES, "letters.osk", "pvs.osk", "probes168.bin"):
             if name in previous and name not in manifest:
                 (target/name).unlink(missing_ok=True)
     verify95.write(out/"OpenSK.sha256", "".join(f"{h}  {n}\n" for n,h in manifest.items()))

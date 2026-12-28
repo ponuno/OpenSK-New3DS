@@ -210,10 +210,8 @@ static void refresh_ring(void) {
         swf_push(W.p, list, swfm_str(sname));
         swf_push(W.p, list, swf_num(s ? 100.0 * (double)osk_skills_progress(s, k) : 0));
         swf_push(W.p, list, swfm_str(v > b ? "#189515" : v < b ? "#FF0000" : "#FFFFFF"));
-#ifndef OSK_CTR
-        /* The LE statsmenu used by the CTR pack reads four fields per skill. */
+        /* StatMenu indexes names at 5*i+1, including on CTR. */
         swf_push(W.p, list, swf_num(s ? s->legendary[k] : 0));
-#endif
     }
     swf_set(W.p, swf_path(W.p, "_global.StatsMenu"), "SkillStatsA", list);
     swf_delegate(W.p, "UpdateSkillList", 0, NULL);
@@ -240,7 +238,7 @@ static void card(void) {
         if (!maxed) perk_open(form, &need, &need_perk);
         if (ui_row("PERK", form, &p, sizeof p)) {
             char raw_name[96] = "";
-            ui_stru(p.desc, desc, sizeof desc);
+            ui_desc_text_u(p.desc, desc, sizeof desc);
             ui_stru(p.name, raw_name, sizeof raw_name);
             if (n->ranks > 1) snprintf(name, sizeof name, "%s (%d/%d)", raw_name, n->owned, n->ranks);
             else snprintf(name, sizeof name, "%s", raw_name);

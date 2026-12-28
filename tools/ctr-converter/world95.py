@@ -1,6 +1,7 @@
 """Full LE world stages for the native Windows CTR distribution."""
 from pathlib import Path
 import mmap
+import shutil
 import struct
 import sys
 import zlib
@@ -12,7 +13,7 @@ WORLD = ("world_tamriel world_tamriel_batched worlds interiors landhide lights c
          "meshes_lodblk collision scripts worldmap stars_tex").split()
 SIDE_FILES = "height26.bin clouds26.bin water25.bin ridge74.bin land55.bin rooms95.bin".split()
 HERE = Path(__file__).resolve().parent
-MAX_MAPS = 8192
+MAX_MAPS = 9215
 
 
 def entries(data):
@@ -224,7 +225,52 @@ def build_rooms(root, echo):
             out.write(block)
 
 
+def pvs_placeholders164(records, worlds):
+    """Mask levelled item proxies only in a private copy for osk-pvs."""
+    with records.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        for _, pos, size, _ in entries(data):
+            if data[pos+8:pos+12] != b"XLIB":
+                continue
+            n, stride, keys, rows = struct.unpack_from("<4I", data, pos+12)
+            if stride != 8 or keys+4*n > size or rows+stride*n > size:
+                raise ValueError("Invalid XLIB table")
+            ids = {struct.unpack_from("<I", data, pos+keys+4*i)[0] for i in range(n)
+                   if struct.unpack_from("<I", data, pos+rows+stride*i)[0]}
+            break
+        else:
+            raise ValueError("Missing XLIB table for city visibility")
+    masked = 0
+    with worlds.open("r+b") as f, mmap.mmap(f.fileno(), 0) as data:
+        for _, pos, size, _ in entries(data):
+            if data[pos:pos+4] != b"OSKC":
+                continue
+            count, offset = struct.unpack_from("<II", data, pos+48)
+            if offset+104*count > size:
+                raise ValueError("Invalid OSKC references")
+            for i in range(count):
+                ref = pos+offset+i*104
+                if struct.unpack_from("<I", data, ref)[0] in ids:
+                    # OSK_REFF_MARKER: skipped as both occluder and target.
+                    # osk_pvs_refs_hash still sees the original mesh and XYZ.
+                    data[ref+11] |= 1
+                    masked += 1
+    return masked
+
+
 class World(vita.Converter):
+    def stage_pvs(self):
+        worlds = Path(self.o("worlds.osk"))
+        original = Path(self.w)/"original164.osk"
+        original.parent.mkdir(exist_ok=True)
+        worlds.rename(original)
+        try:
+            shutil.copyfile(original, worlds)
+            masked = pvs_placeholders164(Path(self.o("records.osk")), worlds)
+            self.echo(f"City visibility: excluded {masked} levelled references")
+            super().stage_pvs()
+        finally:
+            original.replace(worlds)
+
     def world_passes(self):
         # Unlike Vita's default selection, include even the test and FX worldspaces.
         w = (self.t("osk-world"), "--lang", self.lang, "--data", self.data)

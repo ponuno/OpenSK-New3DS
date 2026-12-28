@@ -10,7 +10,7 @@ def stage_skin95(converter, profile="Balanced"):
 
 
 def generate(root, exe, profile, run):
-    names = ("actors.osk", "actors_npc.osk", "player_skin.osk", "bows.osk")
+    names = ("actors.osk", "actors_npc.osk", "player_skin.osk", "bows.osk", "wardrobe.osk")
     with tempfile.TemporaryDirectory(prefix="skin95-", dir=root) as tmp:
         for name in names:
             run(str(exe), profile, str(root / name), str(Path(tmp) / name))

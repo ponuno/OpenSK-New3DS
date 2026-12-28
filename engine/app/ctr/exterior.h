@@ -43,13 +43,15 @@ static u32 ctr_horizon_fog=0xffe3cbae;
 #undef bind_program
 #undef HZ_APP
 
-enum { SKY_N=32*4*6, SUN_N=32*3, WATER_N=25*81 };
+enum { SKY_N=33*5, SKY_INDICES=32*4*6, SUN_N=32*3, WATER_N=25*81 };
 typedef struct {
     RwVertex sky[SKY_N+SUN_N],water[WATER_N];
     float sky_uv[2*(SKY_N+SUN_N)],water_uv[2*WATER_N];
     u16 idx[25*64*6];
+    u16 dome[SKY_INDICES];
 } Exterior;
 static Exterior *fx;
+#include "dome162.h"
 #include "sky_ctr.h"
 static void horizon_free(void) { horizon_free_test37(); sky_ctr_shutdown(); }
 static bool backdrop(C3D_Tex *tex,const char *name,int w,int h) {
@@ -91,14 +93,7 @@ static bool exterior_init(void) {
     FogLut_Exp(&haze,.000112f,2.f,12.f,7800.f);
     C3D_FogLutBind(&haze);
     C3D_FogColor(0xe3cbae);
-    static const float z[]={-1.57f,-.04f,.18f,.72f,1.5707963f};
-    unsigned n=0;
-    for (int r=0;r<4;r++) for (int i=0;i<32;i++) for (int k=0;k<6;k++) {
-        static const int corner[]={0,1,2,2,1,3};
-        float u=(i+corner[k]%2)/32.f,a=u*2*M_PI,h=z[r+corner[k]/2];
-        fx->sky_uv[2*n]=u; fx->sky_uv[2*n+1]=.5f+h/M_PI;
-        fx->sky[n++]=(RwVertex){{4000*cosf(a)*cosf(h),4000*sinf(a)*cosf(h),4000*sinf(h)},{1,1,1,1}};
-    }
+    dome162();
     unsigned ni=0;
     for (int c=0;c<25;c++) for (int y=0;y<8;y++) for (int x=0;x<8;x++) {
         u16 a=c*81+y*9+x,idx[]={a,a+1,a+9,a+9,a+1,a+10};
@@ -112,6 +107,7 @@ static void exterior_draw(const OskAppFrame *f,const C3D_Mtx *view,const C3D_Mtx
     const float *p=f->view.cam_pos;
     Camera cam={FVec3_New(p[0],p[1],p[2]),*view,f->view.fov_y,mvp};
     sky_ctr_draw(f,mvp);
+    if (!pipeline161) join149();
     const float *fog=f->view.fog_color;
     ctr_horizon_fog=f->view.env_valid ? sky_ctr_rgba(fog[0],fog[1],fog[2],1.f) : 0xffe3cbae;
     C3D_FogColor(ctr_horizon_fog&0xffffff);
@@ -121,6 +117,7 @@ static void exterior_draw(const OskAppFrame *f,const C3D_Mtx *view,const C3D_Mtx
     cur_region=(pack.origin_cy+256)*1024+pack.origin_cx+256;
     calls=triangles=0;
     if (omit107!=NO_HORIZON107) draw_horizon(&cam,true,true);
+    join149(); /* Also cover absent horizon, failed stream and no cards. */
     sky_frames++; tree_cards+=hz_trees; building_cards+=hz_buildings;
     C3D_TexEnv *env=C3D_GetTexEnv(0);
     C3D_TexEnvInit(env);

@@ -6,7 +6,7 @@
 
 [Installation](#installation) · [Controls](#controls) · [Updating](#updating) · [Troubleshooting](#troubleshooting) · [Support](#support)
 
-OpenSK is an independent, open-source engine for The Elder Scrolls V: Skyrim (2011). This port is based on OpenSK-Vita **v1.1.3** and uses game data from your own copy of the game.
+OpenSK is an independent, open-source engine for The Elder Scrolls V: Skyrim (2011). This port is based on OpenSK-Vita **v1.3.0** and uses game data from your own copy of the game.
 
 > [!IMPORTANT]
 > **Game files are not included.** You need your own legally obtained copy of Skyrim for Windows. A PC converter prepares the data for your SD card. Once setup is complete, you can play without a PC.
@@ -19,8 +19,8 @@ OpenSK is an independent, open-source engine for The Elder Scrolls V: Skyrim (20
 | **Homebrew** | Luma3DS custom firmware and a CIA installer such as FBI. |
 | **Storage** | A FAT32 SD card and several gigabytes of free space on both the PC and the card. Check the finished output folder for the exact size. |
 | **Game data** | The Elder Scrolls V: Skyrim (2011) for Windows with `Skyrim.esm` and `Update.esm`. Special Edition is not supported. |
-| **Converter** | Windows 10/11 x64, Linux x64 or macOS (experimental source package). |
-| **Audio** | Windows includes FFmpeg. Install it separately on Linux and macOS. Voices require a matching Skyrim archive. |
+| **Converter** | Windows 10/11 x64, Linux x64 (glibc 2.28+) or macOS 12+ on Apple Silicon (experimental). |
+| **Audio** | The converters include FFmpeg. Voices require a matching Skyrim archive. |
 
 ## Installation
 
@@ -32,14 +32,18 @@ Extract the release archive. It contains two main files:
 | --- | --- |
 | `OpenSK-Skyrim-New3DS.cia` | The game for New 3DS. Copy it to the SD card and install it with FBI. |
 | `OpenSK-3DS-Windows-x64.zip` | The Windows converter. Extract the whole folder and run `OpenSK.exe`. |
-| `OpenSK-3DS-Linux-x64.tar.gz` | Linux tools with a desktop interface and command line. |
-| `OpenSK-3DS-macOS-source.tar.gz` | Experimental Mac version. Compiles locally on first launch; untested on macOS. |
+| `OpenSK-3DS-Linux-x64.AppImage` | Linux desktop app and CLI. |
+| `OpenSK-3DS-macOS-arm64.zip` | OpenSK Converter.app for Apple Silicon. Untested on macOS. |
 
 Use a CIA and converter from the same release. Older or mismatched data packs may fail to load.
 
 ### 2. Convert your Skyrim data
 
-**Linux and macOS:** Extract the archive and follow its `README.md` to install Python 3.11–3.14, Tk and FFmpeg. The Mac build also requires Xcode Command Line Tools and CMake. First launch downloads Python packages. Open a terminal in the extracted folder and run `./OpenSK`. Choose the Skyrim `Data` directory, a separate output directory, profile and languages. Click **Convert**, then **Verify**. For command-line options run `./OpenSK --help`. Continue with step 3.
+**Linux:** In the file manager, open Properties → Permissions, allow execution and double-click the AppImage. If FUSE is unavailable, run `./OpenSK-3DS-Linux-x64.AppImage --appimage-extract-and-run`.
+
+**macOS:** Unzip, drag **OpenSK Converter.app** into Applications and open it. This experimental build has no Apple Developer ID or notarization. macOS may block it. Verify the archive checksum before approving it in System Settings → Privacy & Security.
+
+Both apps include Python, Tk and an XWMA decoder. Choose Skyrim's `Data` directory, a separate output directory, profile and languages. Click **Convert**, then **Verify**. Continue with step 3.
 
 **Windows**
 
@@ -132,7 +136,7 @@ The **top screen** shows the game world. The **lower touchscreen** is used for t
 
 1. Back up `3ds/OpenSK/`, especially `saves/` and any `settings_intro95.cfg` / `.oss` files.
 2. Install the new CIA with FBI. Existing data and saves remain in place.
-3. Check the release notes. If the data format or converter changed, reconvert and replace **all** files in `OpenSK` from the new run.
+3. For this update, **reconvert your game data** with the matching converter. Copy the full output, including `wardrobe.osk`. Keep your `saves/` directory and `settings93.cfg`.
 4. The CTR save image buffer is **1 MiB**. Do not power off the console while a save is being written.
 
 > [!WARNING]
@@ -205,7 +209,7 @@ Many tests run on a PC with synthetic data. Real-archive scenarios require envir
 
 ## Credits
 
-- **[OpenSK-Vita](https://github.com/j-w-i/OpenSK-Vita)** — shared engine and converter, base version 1.1.3.
+- **[OpenSK-Vita](https://github.com/j-w-i/OpenSK-Vita/releases/tag/v1.3.0)** — shared engine and converter, base version 1.3.0.
 - **saliam** — “Skyrim logo” model for the 3D HOME Menu banner (CC BY 4.0).
 - **devkitPro, libctru, Citro3D, and [OpenDSP](https://github.com/Cellenseres/OpenDSP)** — 3DS development tools, graphics, and audio.
 - **meshoptimizer and FFmpeg** — geometry processing and media handling.

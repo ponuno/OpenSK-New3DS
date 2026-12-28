@@ -10,6 +10,7 @@ typedef struct {
     f32 need;
 } Skills95;
 Skills95 skills95_view(void);
+int skills95_ring_valid(void);
 int skills95_question(void);
 int skills95_refresh_pending(void);
 int skills95_level(const OskUiContext *c,u32 pressed);

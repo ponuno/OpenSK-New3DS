@@ -7,6 +7,7 @@
 #include "core/log.h"
 
 #include <3ds.h>
+#include "timing.h"
 #include <opendsp.h>
 #include <stdatomic.h>
 #include <string.h>
@@ -145,6 +146,28 @@ void ctr_audio_report_output(void)
              atomic_load(&output_dropped),atomic_load(&output_drained),atomic_load(&lanes_drained));
 }
 
+/* One producer (mixer), one consumer (game). Never log or wait for the
+ * consumer from the mixer. Times are elapsed ticks, including preemption. */
+bool ctr_profile147;
+typedef struct {
+    u64 mix,send,sleep,peak;
+    unsigned n,over,immediate,drains;
+    int core;
+} Mix147;
+static Mix147 current147,published147;
+static atomic_bool ready147;
+static u64 previous147;
+
+void ctr_report147(void) {
+    if (!atomic_load(&ready147)) return;
+    Mix147 w=published147;
+    atomic_store(&ready147,false);
+    double ms=1000./SYSCLOCK_ARM11;
+    OSK_LOGI("CTR147 core %d blocks %u mix %.3f send %.3f sleep %.3f sleep_pct %.2f peak %.3f over %u immediate %u drains %u",
+        w.core,w.n,w.mix*ms/w.n,w.send*ms/w.n,w.sleep*ms/w.n,
+        100.*w.sleep/(w.mix+w.send+w.sleep),w.peak*ms,w.over,w.immediate,w.drains);
+}
+
 int osk_audio_device_open(u32 grain)
 {
     if (D.open) return 0;
@@ -217,13 +240,17 @@ int osk_audio_device_open(u32 grain)
     ndspChnSetPaused(CTR_AUDIO_CHANNEL, false);
     OSK_LOGI("CTR audio OpenDSP fw %04x caps %08lx mailbox %d, %u Hz stereo PCM16, grain %u x %u",
              (unsigned)fw, (unsigned long)caps, !!(caps & OPENDSP_CAP_FIRMWARE),
-             48000u, (unsigned)grain, (unsigned)CTR_AUDIO_BUFFERS);
+              48000u, (unsigned)grain, (unsigned)CTR_AUDIO_BUFFERS);
+    previous147=0;
+    current147=(Mix147){0};
     return 0;
 }
 
 int osk_audio_device_write(const s16 *buf)
 {
     if (!D.open || !D.pcm || !buf) return -1;
+    u64 enter147=ctr_profile147?svcGetSystemTick():0,sleep147=0;
+    unsigned drained147=D.drained;
     ndspWaveBuf *w = &D.wave[D.next];
     u32 spins = 0;
     for (;;) {
@@ -235,6 +262,7 @@ int osk_audio_device_write(const s16 *buf)
             return 0; /* let the mixer observe quit without reopening ndsp */
         }
         if (state) {
+            previous147=0;
             spins = 0;
             svcSleepThread(5000000);
             continue;
@@ -244,7 +272,9 @@ int osk_audio_device_write(const s16 *buf)
             OSK_LOGW("CTR audio: wave buffer stuck in status %u", (unsigned)w->status);
             return -1;
         }
+        u64 before147=ctr_profile147?svcGetSystemTick():0;
         svcSleepThread(1000000);
+        if (ctr_profile147) sleep147+=svcGetSystemTick()-before147;
     }
     const u32 bytes = D.grain * 4u;
     memcpy(w->data_pcm16, buf, bytes);
@@ -263,6 +293,29 @@ int osk_audio_device_write(const s16 *buf)
         atomic_store(&output_dropped,ndspGetDroppedFrames()-D.dropped0);
         atomic_store(&output_drained,D.drained);
         atomic_store(&lanes_drained,dsp.drained);
+    }
+    if (ctr_profile147) {
+        u64 now=svcGetSystemTick();
+        if (previous147 && D.writes>CTR_AUDIO_BUFFERS) {
+            u64 mix=enter147-previous147,send=now-enter147-sleep147;
+            Mix147 *w=&current147;
+            w->mix+=mix;
+            w->sleep+=sleep147;
+            w->send+=send;
+            if (mix+send>w->peak) w->peak=mix+send;
+            w->over+=mix+send>(u64)SYSCLOCK_ARM11*D.grain/48000;
+            w->immediate+=!spins;
+            w->drains+=D.drained-drained147;
+            if (++w->n==128) {
+                if (!atomic_load(&ready147)) {
+                    w->core=svcGetProcessorID();
+                    published147=*w;
+                    atomic_store(&ready147,true);
+                }
+                *w=(Mix147){0};
+            }
+        } else current147=(Mix147){0};
+        previous147=svcGetSystemTick();
     }
     return 0;
 }

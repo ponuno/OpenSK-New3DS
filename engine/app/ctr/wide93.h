@@ -146,12 +146,18 @@ static void home106_prepare(bool capture) {
              (unsigned long)info.screencapture[1].framebuf_widthbytesize,
              (int)gspIsPresentPending(GFX_TOP),(unsigned long)osGetMemRegionFree(MEMREGION_SYSTEM)/1024);
 }
+static void cancel151(void);
 static void home93_event(APT_HookType event, void *unused) {
     (void)unused;
     extern void ctr_files_home124(bool suspended);
-    if (event==APTHOOK_ONRESTORE) ctr_files_home124(false);
+    if (event==APTHOOK_ONRESTORE) {
+        ctr_files_home124(false);
+        atomic_store(&io158.paused,false);
+    }
+    if (event==APTHOOK_ONSUSPEND || event==APTHOOK_ONEXIT) atomic_store(&io158.paused,true);
     ctr_audio_power(event);
     if (event!=APTHOOK_ONSUSPEND && event!=APTHOOK_ONRESTORE) return;
+    cancel151();
     if (event==APTHOOK_ONSUSPEND) {
         ctr_files_home124(true);
         home106_prepare(true);
@@ -205,10 +211,17 @@ static bool wide93_sync(void) {
 /* Draw the 240x400 (or 192x320 PICA-SR) scene texture onto the 240x800 wide
  * target. The target keeps the 90-degree portrait framebuffer orientation;
  * stretching across its 800 rows is the horizontal 800x240 output. */
-static void scene93_blit(C3D_RenderTarget *target,bool low) {
+static bool foreground152;
+static void scene151_blit(C3D_RenderTarget *target,const RwVertex *v,const void *uv,
+                          const u16 *idx,unsigned count) {
     C3D_FrameDrawOn(target);
     C3D_CullFace(GPU_CULL_NONE);
-    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    /* The fullscreen copy also initializes reversed depth for the hands.
+       Reset on each copy so both outputs have identical self-occlusion. */
+    if (foreground152) {
+        C3D_DepthMap(true,0.f,0.f);
+        C3D_DepthTest(true,GPU_ALWAYS,GPU_WRITE_ALL);
+    } else C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
     C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
@@ -221,11 +234,19 @@ static void scene93_blit(C3D_RenderTarget *target,bool low) {
     C3D_TexEnvInit(env);
     C3D_BufInfo *buf = C3D_GetBufInfo();
     BufInfo_Init(buf);
-    BufInfo_Add(buf, wide93_blit->v, sizeof(RwVertex), 2, 0x10);
-    BufInfo_Add(buf, low ? wide93_blit->uv_low : wide93_blit->uv_full, 8, 1, 2);
+    BufInfo_Add(buf, v, sizeof(RwVertex), 2, 0x10);
+    BufInfo_Add(buf, uv, 8, 1, 2);
     C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, 0, 0);
     C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
-    C3D_DrawArrays(GPU_TRIANGLE_STRIP, 0, 4);
+    if (idx) C3D_DrawElements(GPU_TRIANGLES,count,C3D_UNSIGNED_SHORT,idx);
+    else C3D_DrawArrays(GPU_TRIANGLE_STRIP, 0, 4);
+    if (foreground152) {
+        C3D_DepthMap(true,-1.f,0.f);
+        C3D_DepthTest(true,GPU_GREATER,GPU_WRITE_ALL);
+    }
+}
+static void scene93_blit(C3D_RenderTarget *target,bool low) {
+    scene151_blit(target,wide93_blit->v,low?wide93_blit->uv_low:wide93_blit->uv_full,NULL,0);
 }
 
 static void wide93_shutdown(void) {

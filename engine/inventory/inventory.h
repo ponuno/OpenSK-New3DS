@@ -135,8 +135,9 @@ void osk_items_set_npc_carries_fn(void (*fn)(u32 npc, u32 *inventory, u32 *weapo
 /* 3rd-person male model key of an armour (ARMA MOD2, weight-slider variant _1 applied) and whether it exists in the
  * mounted paks. Returns 0 when unknown. */
 u64 osk_items_armor_model(u32 armo_form, int first_person);
-/* Its path, as one of that race (0 = any) and sex wears it. */
-int osk_items_armor_path(u32 armo_form, u32 race, int female, int first_person, char *path, u32 cap);
+/* The paths of all it puts on one of that race (0 = any) and sex: a hooded robe is two. biped: the slots they take. */
+#define OSK_ITEM_PATH 220
+u32 osk_items_armor_paths(u32 armo_form, u32 race, int female, int first_person, char (*path)[OSK_ITEM_PATH], u32 cap, u32 *biped);
 
 /* ---- things the player made: potions, improved and enchanted gear. Each has a form id of its own that the item
  * database knows like any other; osk_item_base() is the record it was made from. */
@@ -184,6 +185,8 @@ enum {
     OSK_INVF_STOLEN = 1u << 2, /* taken from an owned container / ref */
     OSK_INVF_EQUIP_R = 1u << 3,/* equipped in right hand (weapons / scrolls) */
     OSK_INVF_EQUIP_L = 1u << 4,/* equipped in left hand (offhand weapon / shield / torch / scroll) */
+    OSK_INVF_GIVEN = 1u << 5,  /* on somebody: handed over by the player or a script, not from its lists (osk_loot_give) */
+    OSK_INVF_LAID = 1u << 6,   /* the same on one who was dead by then: nobody puts it on */
     OSK_INVF_EXTRA_MASK = 0xF000u /* with `pad`: the stack's extra data (osk_inv_stack_extra); not for callers */
 };
 
@@ -341,6 +344,9 @@ void osk_inv_set_used_fn(void (*fn)(u32 form, const OskItemEffect *fx, u32 n)); 
 /* Advances active restore/damage/buff effects; adds this frame's health/magicka/stamina delta to delta[3]. Instant
  * effects are returned on the first tick (dt may be 0, e.g. while the menu is open). Returns the active count. */
 u32 osk_inv_effects_tick(f32 dt, f32 delta[3]);
+/* What the player is under of what he drank, ate and wears: for the list of active effects. */
+typedef struct OskInvEffect { u32 form, mgef; f32 mag, left; /* 0: as long as it is worn */ } OskInvEffect;
+u32 osk_inv_effect_list(OskInvEffect *out, u32 cap);
 /* Restore actor value of a magic effect: 0 health, 1 magicka, 2 stamina, -1 not a restore effect. */
 int osk_item_effect_av(u32 mgef);
 
@@ -372,6 +378,7 @@ void osk_inv_total_bonuses(OskInvEnchBonuses *out);      /* worn armor enchantme
 void osk_inv_consume_cures(u32 *cured_disease, u32 *cured_poison);
 /* Breaks active consumable Invisibility (e.g. on attack/activate). */
 void osk_inv_break_invisibility(void);
+u32 osk_inv_end_effects(void); /* all that was eaten and drunk; how many there were */
 
 /* Charge and poison belong to one weapon, not to its form: these find it by form, the one in the hand first. */
 /* Active weapon poison queries & consumption (default: the active equipped weapon). */
@@ -458,6 +465,10 @@ typedef struct OskDressWho {
     u32 race, armor_race;
     f32 weight;          /* 0..100: which build of a piece */
     u8 female, bow;      /* fights with a bow if it has one */
+    u8 left;             /* only what is still on it (osk_loot_has): it was robbed */
+    const u32 *given;    /* what the player and scripts gave it besides: worn and taken up where it is better (osk_loot_given) */
+    u32 given_n;
+    u8 follows;          /* goes with the player: only then armour and clothes that were given are put on (anybody takes up a weapon) */
 } OskDressWho;
 #define OSK_DRESS_WORN 24
 #define OSK_DRESS_HELD 3
@@ -466,12 +477,15 @@ typedef struct OskDress {
     u32 held[OSK_DRESS_HELD][4]; /* as 'ATTA': key lo, key hi, bone, WEAP / ARMO / AMMO */
     u32 worn_n, held_n, covered;
     u32 weapon, shield, ammo, staff;
+    u32 missing; /* (left) so many things were taken from it */
+    u32 wears[OSK_DRESS_WORN], wears_n; /* the pieces themselves (ARMO), a shield in hand is not among them */
+    u32 gained;  /* so many of the things it was given are on it or in its hands */
 } OskDress;
 /* Is there a weapon or something to wear among its levelled items? */
 int osk_items_levelled_gear(u32 npc);
 int osk_loot_dress(const OskDressWho *who, OskDress *out);
 /* What a creature of that race looks like with one piece on: rows as OskDress.worn; the slots it takes in *covered. */
-u32 osk_items_worn_by(u32 armo, u32 race, u32 (*out)[4], u32 cap, u32 *covered);
+u32 osk_items_worn_by(u32 armo, u32 race, int female, u32 (*out)[4], u32 cap, u32 *covered);
 /* Who the body is: inventory = whose things are on it (0: as osk_loot_resolve_npc has it, at `level`), base and entry where
  * its death item is looked for, and the weapon and shield it was seen with. Returns 0 when not known. */
 typedef struct OskLootPerson { u32 base, entry, inventory, level, weapon, shield; } OskLootPerson;
@@ -515,6 +529,15 @@ void osk_loot_refill(u32 ref);  /* a container that fills up again does */
 void osk_loot_forget(u32 ref);
 /* Marks the container as changed by the player (kept + saved). */
 void osk_loot_touch(u32 ref);
+/* `form` was put on somebody whose things are known: kept with the stack, so that it is worn where it is better. given: those
+ * still there. dead: laid on a body, which puts nothing on (osk_loot_laid says so). */
+void osk_loot_give(u32 ref, u32 form, s32 n, int dead);
+u32 osk_loot_given(u32 ref, u32 *form, u32 cap);
+int osk_loot_laid(u32 ref, u32 form);
+/* Somebody was robbed of something worn or held: what is gone is not on the body any more, now and after a load. */
+void osk_loot_rob(u32 ref);
+int osk_loot_robbed(u32 ref);         /* 2 = that was said, 1 = it has not all it had perhaps (it was gone through), 0 no */
+int osk_loot_has(u32 ref, u32 form);  /* this thing, tempered or not, is there (or nobody has looked yet) */
 u32 osk_loot_stored(void);   /* modified containers in the store */
 
 /* ------------------------------------------------------------------ merchants (economy.c)

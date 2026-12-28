@@ -51,7 +51,16 @@ static void vampire_tick(void) {
         VF.burns = (u8)(sun ? stage : 0);
         if (CB.ok) cb_apply_skills();
     }
-    for (u32 k = 0; k < 4; k++) osk_quest_ability_effect(qs, kSunEffect[k], sun && stage == k + 1);
+#ifdef OSK_CTR
+    extern int sun175;
+    extern unsigned sunMiss175,sunFallback175;
+    const int absent175=sun175 && !(sun && stage) && !osk_quest_any_player_effect175(qs,kSunEffect);
+    if (sun175) { if (absent175) sunMiss175++; else sunFallback175++; }
+    if (!absent175)
+#endif
+    {
+        for (u32 k = 0; k < 4; k++) osk_quest_ability_effect(qs, kSunEffect[k], sun && stage == k + 1);
+    }
     VF.loaded = 0;
 }
 static void vampire_forget(int loaded) { VF.loaded = (u8)loaded, VF.asked = 0, VF.burns = 0xFFu; }

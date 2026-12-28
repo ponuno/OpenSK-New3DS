@@ -22,12 +22,12 @@ if(VITA)
     set(VITA_MKSFOEX_FLAGS "" CACHE STRING "vita-mksfoex flags")
     set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")
     vita_create_self(eboot.bin osk UNSAFE)
-    # LiveArea art: scripts/make_livearea.py (8-bit palette PNGs, the only kind the installer takes)
+    # LiveArea art: 8-bit palette PNGs, the only kind the installer takes; bg0.png has the version in its corner
     set(SCE_SYS "${CMAKE_CURRENT_SOURCE_DIR}/sce_sys")
     vita_create_vpk(OpenSKVita.vpk ${VITA_TITLEID} eboot.bin
       VERSION ${VITA_VERSION} NAME ${VITA_APP_NAME}
       FILE ${SCE_SYS}/icon0.png sce_sys/icon0.png
-           ${SCE_SYS}/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
+           ${SCE_SYS}/livearea/contents/bg0.png sce_sys/livearea/contents/bg0.png
            ${SCE_SYS}/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
            ${SCE_SYS}/livearea/contents/template.xml sce_sys/livearea/contents/template.xml)
   endif()
@@ -35,7 +35,7 @@ else()
   # T-E6: host/vcache_stats.cpp (OSK_VCACHE_STATS=out.json) simulates post-transform caches with meshoptimizer.
   file(GLOB app_meshopt CONFIGURE_DEPENDS ${OSK_ROOT}/third_party/meshoptimizer/src/*.cpp)
   add_executable(osk-sim ${app_common} ${CMAKE_CURRENT_SOURCE_DIR}/host/main_host.c ${CMAKE_CURRENT_SOURCE_DIR}/host/soak.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/host/side_player.c ${CMAKE_CURRENT_SOURCE_DIR}/host/side_craft.c ${CMAKE_CURRENT_SOURCE_DIR}/host/side_puzzle.c ${CMAKE_CURRENT_SOURCE_DIR}/host/side_thief.c ${OSK_ROOT}/bench/script/setters.c ${OSK_ROOT}/bench/script/navpath.c ${CMAKE_CURRENT_SOURCE_DIR}/host/reach.c ${CMAKE_CURRENT_SOURCE_DIR}/host/pace.c ${CMAKE_CURRENT_SOURCE_DIR}/host/mock_submit.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/host/side_player.c ${CMAKE_CURRENT_SOURCE_DIR}/host/side_craft.c ${CMAKE_CURRENT_SOURCE_DIR}/host/side_puzzle.c ${CMAKE_CURRENT_SOURCE_DIR}/host/side_thief.c ${OSK_ROOT}/bench/script/setters.c ${OSK_ROOT}/bench/script/navpath.c ${CMAKE_CURRENT_SOURCE_DIR}/host/reach.c ${CMAKE_CURRENT_SOURCE_DIR}/host/pace.c ${CMAKE_CURRENT_SOURCE_DIR}/host/facts.c ${CMAKE_CURRENT_SOURCE_DIR}/host/mock_submit.c
     ${CMAKE_CURRENT_SOURCE_DIR}/host/occ_oracle.c ${CMAKE_CURRENT_SOURCE_DIR}/host/gpu_pools.c ${OSK_ROOT}/engine/gfx/gfx_alloc.c
     ${OSK_ROOT}/engine/gfx/gfx_cpuskin.c ${CMAKE_CURRENT_SOURCE_DIR}/host/vcache_stats.cpp ${CMAKE_CURRENT_SOURCE_DIR}/host/offview_stats.c ${CMAKE_CURRENT_SOURCE_DIR}/host/ui_shots.cpp ${app_meshopt})
   target_include_directories(osk-sim PRIVATE ${OSK_ROOT}/bench/script ${OSK_ROOT}/engine/quest ${OSK_ROOT}/third_party/meshoptimizer/src ${OSK_ROOT}/tools ${OSK_ROOT}/tools/oskc)

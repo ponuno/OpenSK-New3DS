@@ -1048,6 +1048,7 @@ SwfVal swf_num(double n) { return V_num(n); }
 SwfVal swf_bool(int b) { return V_bool(b); }
 #ifdef OSK_CTR
 /* Bethesda's Russian string files hold Windows-1251 bytes; SWF strings are UTF-8. */
+int ctr_russian_labels;
 static const char *ctr_ui_label(const char *s) {
     static const struct { const char *en, *ru; } t[] = {
         {"ALL","ВСЕ"}, {"WEAPONS","ОРУЖИЕ"}, {"APPAREL","БРОНЯ"}, {"POTIONS","ЗЕЛЬЯ"}, {"SCROLLS","СВИТКИ"},
@@ -1101,7 +1102,7 @@ static const char *cp1251_utf8(const char *s, char *buf, size_t cap) {
 SwfVal swf_string(P *p, const char *s) {
 #ifdef OSK_CTR
     if (s) {
-        const char *ru = ctr_ui_label(s);
+        const char *ru = ctr_russian_labels ? ctr_ui_label(s) : NULL;
         if (ru) return V_str(swfi_cstr(p, ru));
     }
     char buf[512];

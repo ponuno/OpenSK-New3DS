@@ -10,7 +10,7 @@
  * into cached CPU records at create time.
  */
 #include "gfx/gfx_bench.h"
-#include "gfx/gfx_luma.h"
+
 #include <arm_neon.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -118,6 +118,11 @@ void gfx_mem_free_now(const GfxMem *m) {
     gfx_range_free(&g_gfx.pool[m->pool].range, m->node);
 }
 
+void gfx_mem_trim(const GfxMem *m, u32 size) {
+    if (!m->ptr || m->node == GFX_NONE) return;
+    gfx_range_trim(&g_gfx.pool[m->pool].range, m->node, size);
+}
+
 static void retire_frees(void);
 static void wait_frame(u32 frame);
 
@@ -206,45 +211,6 @@ static atomic_int s_flip_late_us = -1; /* worst arrival after a vblank since gfx
 /* osk_gov_feedback's measure (gfx_governor.h). */
 int gfx_flip_late_take(void) { return atomic_exchange_explicit(&s_flip_late_us, -1, memory_order_relaxed); }
 
-/* The picture's light for the eye adaptation (gfx/gfx_luma.h), taken here when the picture has just gone on the screen: the GPU is
- * done with it and nothing is drawn into it before the next flip. (The game thread used to look for a finished picture among
- * the last two; with the GPU a full queue behind there was none for as long as the view stayed heavy, and the eye stood still.)
- * One quarter of its points each time, 1,152 reads of uncached memory (0.2 ms); every second picture while nothing changes. */
-static OskLumaRead s_lread[4];
-static atomic_uint s_lreads; /* taken so far: the newest is s_lread[(s_lreads - 1) & 3] */
-static void luma_read(const DisplayData *d) {
-    static u32 phase, busy = 8u;
-    static f32 last[OSK_LUMA_PHASES];
-    if (d->width < 64u || d->height < 64u || (!busy && (d->frame & 1u))) return;
-    const u32 *px = (const u32 *)d->address;
-    const u32 at = atomic_load_explicit(&s_lreads, memory_order_relaxed);
-    OskLumaRead *q = &s_lread[at & 3u];
-    u32 sum = 0, blacks = 0, k = 0;
-    for (u32 j = 0; j < OSK_LUMA_GY; j++)
-        for (u32 i = 0; i < OSK_LUMA_GX; i++, k++) {
-            u32 x, y, c[OSK_LUMA_RUN], r = 0, g = 0, bl = 0, white = 0, black = 0;
-            osk_luma_point(phase, i, j, d->width, d->height, &x, &y);
-            vst1q_u32(c, vld1q_u32(px + y * d->pitch + x)); /* 4 pixels cost one read of uncached memory */
-            for (u32 n = 0; n < OSK_LUMA_RUN; n++) {
-                const u32 cr = c[n] & 0xFFu, cg = (c[n] >> 8) & 0xFFu, cb = (c[n] >> 16) & 0xFFu;
-                r += cr, g += cg, bl += cb;
-                black += 54u * (cr < 2u) + 183u * (cg < 2u) + 18u * (cb < 2u);
-                white += cg > 250u;
-            }
-            const u32 l = (13927u * r + 46884u * g + 4725u * bl + 32768u * OSK_LUMA_RUN) / (65536u * OSK_LUMA_RUN);
-            q->lum[k] = (u8)(l < 255u ? l : 255u);
-            q->white[k] = (u8)(white * 255u / OSK_LUMA_RUN);
-            q->black[k] = (u8)(black / OSK_LUMA_RUN);
-            sum += l, blacks += black;
-        }
-    q->frame = d->frame, q->phase = phase, q->lit = blacks != 255u * OSK_LUMA_RUN * OSK_LUMA_POINTS;
-    const f32 shown = (f32)sum / (255.f * (f32)OSK_LUMA_POINTS);
-    busy = fabsf(shown - last[phase]) > 0.02f ? 8u : busy ? busy - 1u : 0u;
-    last[phase] = shown;
-    phase = (phase + 1u) % OSK_LUMA_PHASES;
-    atomic_store_explicit(&s_lreads, at + 1u, memory_order_release);
-}
-
 static void display_callback(const void *data) {
     const DisplayData *d = (const DisplayData *)data;
     static u64 last_flip_us;
@@ -274,7 +240,6 @@ static void display_callback(const void *data) {
     } else {
         last_flip_us = 0;
     }
-    luma_read(d);
 }
 
 /* ------------------------------------------------------------------------------------------------ */
@@ -513,6 +478,35 @@ void osk_gfx_set_pacing(u32 pacing) {
     GFX_LOGI("pacing %s", pacing == OSK_GFX_PACING_40 ? "40 fps (alternating 2/1 vblank waits)" : "vblank interval");
 }
 
+/* How far off a mesh and a distant block may be, by the configuration; the files of an A/B run win. */
+static void lod_defaults(void) {
+    SceIoStat st;
+    const u32 def10 = g_gfx.cfg.mesh_lod_px > 0.0f ? (u32)(g_gfx.cfg.mesh_lod_px * 10.0f + 0.5f) : 20u;
+    g_gfx.mesh_lod_px = (f32)diag_file_u32("gfx_mesh_lod_px", def10, NULL) * 0.1f;
+    if (sceIoGetstat("ux0:data/opensk/gfx_mesh_lod_off", &st) >= 0) g_gfx.mesh_lod_px = 0.0f;
+    g_gfx.mesh_lod_def = g_gfx.mesh_lod_px;
+    g_gfx.lodblk_lod_px = diag_toggle_f32("lodblk_opt.txt", "OSK_LODBLK_OPT", 12.0f, NULL);
+    if (!(g_gfx.lodblk_lod_px > 0.0f) && sceIoGetstat("ux0:data/opensk/lodblk_opt.txt", &st) < 0)
+        g_gfx.lodblk_lod_px = g_gfx.cfg.lodblk_px > 0.0f ? g_gfx.cfg.lodblk_px : OSK_LODBLK_PX;
+    g_gfx.lodblk_lod_def = g_gfx.lodblk_lod_px;
+}
+
+void osk_gfx_set_detail(const OskGfxConfig *cfg) {
+    osk_gfx_rt_sync();
+    osk_gfx_set_pacing(cfg->pacing);
+    osk_gfx_set_vblank_interval(cfg->vblank_interval);
+    g_gfx.vblank_def = cfg->vblank_interval;
+    g_gfx.cfg.mesh_lod_px = cfg->mesh_lod_px, g_gfx.cfg.lodblk_px = cfg->lodblk_px, g_gfx.cfg.nm_lod_px = cfg->nm_lod_px;
+    g_gfx.cfg.gov_budget_ms = cfg->gov_budget_ms, g_gfx.cfg.gov_base_ms = cfg->gov_base_ms, g_gfx.cfg.gov_auto_ms = cfg->gov_auto_ms;
+    g_gfx.cfg.gov_max_px = cfg->gov_max_px, g_gfx.cfg.gov_lod_max = cfg->gov_lod_max;
+    lod_defaults();
+    g_gfx.nm_lod_px_def = cfg->nm_lod_px > 0.0f ? cfg->nm_lod_px : 0.0f;
+    osk_gfx_set_nm_lod(g_gfx.nm_lod_px_def);
+    gfx_governor_again();
+    GFX_LOGI("detail: %u vblanks a frame, mesh LOD %.1f px, distant blocks %.1f px, normal maps from %.0f px", (unsigned)cfg->vblank_interval,
+             (double)g_gfx.mesh_lod_px, (double)g_gfx.lodblk_lod_px, (double)g_gfx.nm_lod_px_def);
+}
+
 OskResult osk_gfx_init(const OskGfxConfig *cfg) {
     if (g_gfx.initialised) return OSK_OK;
     memset(&g_gfx, 0, sizeof g_gfx);
@@ -530,7 +524,7 @@ OskResult osk_gfx_init(const OskGfxConfig *cfg) {
         cdram_try[1] = mb > 72 ? 72u << 20 : 0;
         cdram_try[2] = mb > 64 ? 64u << 20 : 0;
     }
-    if (!g_gfx.cfg.main_gpu_bytes) g_gfx.cfg.main_gpu_bytes = 32u << 20;
+    if (!g_gfx.cfg.main_gpu_bytes) g_gfx.cfg.main_gpu_bytes = GFX_MAIN_POOL_BYTES;
     if (!g_gfx.cfg.frame_ring_bytes) g_gfx.cfg.frame_ring_bytes = 256u << 10;
     if (!g_gfx.cfg.clear_rgba) g_gfx.cfg.clear_rgba = 0xFF402820u;
 
@@ -561,9 +555,11 @@ OskResult osk_gfx_init(const OskGfxConfig *cfg) {
         if (ok < 0) return OSK_ERR_NOMEM;
         g_gfx.cfg.cdram_bytes = g_gfx.pool[GFX_POOL_CDRAM].size;
     }
-    if (pool_create(&g_gfx.pool[GFX_POOL_MAIN], "osk_gpumain", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE,
-                    g_gfx.cfg.main_gpu_bytes, 4096, s_nodes[GFX_POOL_MAIN], GFX_POOL_NODES) < 0)
-        return OSK_ERR_NOMEM;
+    while (pool_create(&g_gfx.pool[GFX_POOL_MAIN], "osk_gpumain", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE,
+                       g_gfx.cfg.main_gpu_bytes, 4096, s_nodes[GFX_POOL_MAIN], GFX_POOL_NODES) < 0) {
+        if (g_gfx.cfg.main_gpu_bytes <= GFX_MAIN_POOL_BYTES) return OSK_ERR_NOMEM;
+        g_gfx.cfg.main_gpu_bytes = GFX_MAIN_POOL_BYTES; /* do without the spare part */
+    }
     gfx_defer_init(&g_gfx.defer, s_defer_storage, GFX_DEFER_CAP);
 
     /* ---- context ---- */
@@ -759,15 +755,7 @@ OskResult osk_gfx_init(const OskGfxConfig *cfg) {
         if (timing_file) osk_gfx_set_gpu_timing_ex(period, sceIoGetstat("ux0:data/opensk/gfx_gpu_timing_raw", &st) < 0);
         /* T-E6 per-mesh LOD threshold, tenths of a pixel (default 10 = 1.0 px); gfx_mesh_lod_off (any content) = full
          * detail (A/B captures; the gpu matrix uses its mesh_lod_off variant instead) */
-        { /* T-M3: the quality profile's threshold is the default (cfg 0 = 2.0 px); the file still wins */
-            const u32 def10 = g_gfx.cfg.mesh_lod_px > 0.0f ? (u32)(g_gfx.cfg.mesh_lod_px * 10.0f + 0.5f) : 20u;
-            g_gfx.mesh_lod_px = (f32)diag_file_u32("gfx_mesh_lod_px", def10, NULL) * 0.1f;
-        }
-        if (sceIoGetstat("ux0:data/opensk/gfx_mesh_lod_off", &st) >= 0) g_gfx.mesh_lod_px = 0.0f;
-        g_gfx.mesh_lod_def = g_gfx.mesh_lod_px;
-        g_gfx.lodblk_lod_px = diag_toggle_f32("lodblk_opt.txt", "OSK_LODBLK_OPT", 12.0f, NULL);
-        if (!(g_gfx.lodblk_lod_px > 0.0f) && sceIoGetstat("ux0:data/opensk/lodblk_opt.txt", &st) < 0) g_gfx.lodblk_lod_px = OSK_LODBLK_PX;
-        g_gfx.lodblk_lod_def = g_gfx.lodblk_lod_px;
+        lod_defaults();
         if (g_gfx.lodblk_lod_px > 0.0f)
             GFX_LOGI("T-NEON2: lodblk_opt ON (lodblk LOD threshold %.1f px)", (double)g_gfx.lodblk_lod_px);
         GFX_LOGI("mesh LOD threshold %.1f px", (double)g_gfx.mesh_lod_px);
@@ -999,10 +987,8 @@ void gfx_viewport_far(void) { /* every fragment at depth 0.99999: behind all geo
     sceGxmSetViewport(g_gfx.ctx, g_gfx.rw * k, g_gfx.rw * k, g_gfx.rh * k, -(f32)g_gfx.rh * k, 0.99999f, 0.0f);
 }
 
-static OskLumaMeter s_luma; /* noted by the thread that draws, read by the game thread after osk_gfx_rt_sync */
 void osk_gfx_end_frame(void) {
     if (!g_gfx.in_scene) return;
-    osk_luma_cover(&s_luma, g_gfx.frame, g_gfx.overlay, g_gfx.fade);
     gfx_glow_mix();
     if (gfx_post_wanted()) {
         sceGxmEndScene(g_gfx.ctx, NULL, NULL);
@@ -1024,6 +1010,7 @@ void osk_gfx_end_frame(void) {
     sceGxmEndScene(g_gfx.ctx, NULL, &n);
     g_gfx.end_scene_us = gfx_time_us();
     g_gfx.in_scene = 0;
+    gfx_light_pass();
     sceGxmPadHeartbeat(&g_gfx.disp_surf[g_gfx.back], g_gfx.disp_sync[g_gfx.back]);
     gfx_seq_grab();
 
@@ -1105,26 +1092,6 @@ void osk_gfx_end_frame(void) {
 void gfx_publish_frame(void) {
     g_gfx.stats_pub = g_gfx.stats;
     g_gfx_extra_pub = g_gfx_extra;
-}
-
-void gfx_luma_note(const OskFrameView *view) {
-    OskLumaView v;
-    osk_luma_view(&v, view->view, view->proj, view->cam_pos);
-    osk_luma_note(&s_luma, g_gfx.frame, view->grade, &v);
-}
-
-f32 osk_gfx_scene_luma(const OskFrameView *now, f32 *shown) {
-    static u32 taken;
-    const u32 n = atomic_load_explicit(&s_lreads, memory_order_acquire);
-    if (n - taken > 3u) taken = n - 3u;
-    for (; taken != n; taken++) {
-        const OskLumaRead *q = &s_lread[taken & 3u];
-        /* nothing but black from the start on is the emulator, which does not show the CPU its pictures */
-        if ((q->lit || s_luma.n) && osk_luma_known(&s_luma, q->frame)) osk_luma_add(&s_luma, q);
-    }
-    OskLumaView v;
-    osk_luma_view(&v, now->view, now->proj, now->cam_pos);
-    return osk_luma_scene(&s_luma, &v, shown);
 }
 
 const OskRenderStats *osk_gfx_stats(void) { return &g_gfx.stats_pub; }

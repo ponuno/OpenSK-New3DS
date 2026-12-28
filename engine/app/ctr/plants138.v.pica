@@ -1,0 +1,12 @@
+; Point GS consumes the instance transform and per-instance lighting.
+.out row0 position
+.out row1 color
+.out row2 texcoord0
+.out shade texcoord1
+.proc main
+    mov row0, v0
+    mov row1, v1
+    mov row2, v2
+    mov shade, v3
+    end
+.end

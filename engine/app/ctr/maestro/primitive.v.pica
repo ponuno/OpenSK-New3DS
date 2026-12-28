@@ -1,0 +1,5 @@
+.out pos position
+.proc main
+    mov pos, v0
+    end
+.end

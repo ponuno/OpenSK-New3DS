@@ -5,6 +5,7 @@
 #include "gxc_internal.h"
 
 #include "app/fx_art.h"
+#include "app/quality_gfx.h"
 #include "asset/pak.h"
 #include "core/log.h"
 #include "hud/hud.h"
@@ -103,18 +104,8 @@ int gxs_init(OskAppConfig *cfg, const OskQuality *Q) {
     gxc_reset(&opt);
     /* as main_vita.c */
     OskGfxConfig gc = {0};
-    gc.vblank_interval = Q->vblank_interval;
-    gc.pacing = Q->pacing == OSK_QUALITY_PACING_40 ? OSK_GFX_PACING_40 : OSK_GFX_PACING_VBLANK;
-    gc.render_w = Q->render_w;
-    gc.render_h = Q->render_h;
-    gc.mesh_lod_px = Q->mesh_lod_px;
-    gc.nm_lod_px = Q->nm_lod_px;
-    gc.at_solid = Q->at_solid + 1u;
-    gc.at_order = Q->at_order + 1u;
-    gc.gov_budget_ms = Q->gov_budget_ms > 0.f ? Q->gov_budget_ms : -1.f;
-    gc.gov_base_ms = Q->gov_base_ms;
-    gc.gov_max_px = Q->gov_max_px;
-    gc.gov_lod_max = Q->gov_lod_max;
+    osk_quality_gfx(Q, &gc);
+    gc.main_gpu_bytes = 96u << 20;
     gc.clear_rgba = 0xFFCCB39Eu;
     gc.log_fn = log_line;
     if (osk_gfx_init(&gc) != OSK_OK) {
@@ -124,6 +115,7 @@ int gxs_init(OskAppConfig *cfg, const OskQuality *Q) {
     if (env_int("OSK_GXMCHECK_THREAD", 0)) printf("gxmcheck: render thread %s\n", osk_gfx_rt_start(OSK_CORE_1, 0) ? "on" : "failed");
     cfg->gpu = osk_gfx_gpu_api();
     if (!getenv("OSK_BUDGETS")) osk_gfx_suggest_budgets(&cfg->budget_mesh_mb, &cfg->budget_texture_mb, &cfg->budget_terrain_mb);
+    cfg->budget_spare_mb = osk_gfx_spare_mb();
     printf("gxmcheck: %u programs, budgets mesh %u texture %u terrain %u MB\n", gxc_program_count(), cfg->budget_mesh_mb, cfg->budget_texture_mb,
            cfg->budget_terrain_mb);
     return 0;
@@ -157,7 +149,7 @@ void gxs_start(const char *data) {
     if (!s_on) return;
     u32 n = 0;
     osk_gfx_set_actor_lod(osk_app_actor_lod_px());
-    const f32(*ramps)[2] = osk_world_snow_ramps(&n);
+    const f32(*ramps)[4] = osk_world_snow_ramps(&n);
     osk_gfx_set_snow(ramps, n);
     const struct OskEffPal *fits = osk_app_effect_palettes(&n);
     osk_gfx_set_effect_palettes(fits, n);
@@ -233,6 +225,7 @@ void gxs_frame(const OskAppFrame *F, u32 frame) {
                           (hidden & OSK_APP_HIDE_TREE_LOD ? OSK_GFX_DBG_SKIP_TREELOD : 0u) | (hidden & OSK_APP_HIDE_SKY ? OSK_GFX_DBG_SKIP_SKY : 0u));
     }
     osk_gfx_set_snow_noise(osk_app_snow_noise());
+    osk_gfx_set_snow_glow(osk_app_snow_glow());
     check_list(&F->view, F->draws.items, F->draws.count);
     if (F->draws.shadow_casters) check_list(&F->view, F->draws.shadow_casters, F->draws.shadow_caster_count);
     /* now and then the renderer's other ways: the local map's picture, a menu's blurred backdrop */

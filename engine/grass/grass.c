@@ -2,6 +2,10 @@
  * identical so the two agree instance for instance (except the water grasses: the runtime evaluates the GRAS
  * units-from-water rule against the cell water height, water_ok; oskview skips them). */
 #include "grass/grass.h"
+#ifdef OSK_CTR
+#include "app/ctr/detail127.h"
+#include "app/ctr/plants138.h"
+#endif
 
 #include <math.h>
 #include <stdio.h>
@@ -21,7 +25,7 @@
 #include "world/world.h" /* osk_world_ready_cells: the water height of the cell a chunk is built in */
 
 #define G_MAX_TYPES 64
-#define G_MAX_CHUNKS 48
+#define G_MAX_CHUNKS 96
 #define G_CHUNK_U 1024.f           /* a chunk: a sixteenth of a cell (q: x in the low 2 bits, y above) */
 #define G_BLOCK_U 256.f            /* Skyrim's planting block: two terrain squares a side */
 #define G_BLOCKS 4u                /* blocks a side of a chunk */
@@ -38,6 +42,9 @@ typedef struct GType {
     OskGpuTexture gpu[G_MAX_MATS]; /* GPU handle the chunks were last bound with (mip upgrade / eviction changes it) */
     f32 radius;            /* object-space bounding radius */
     u8 ok;
+#ifdef OSK_CTR
+    u8 cover126;
+#endif
 } GType;
 
 typedef struct Chunk {
@@ -89,6 +96,8 @@ static struct {
     f32 S, R, k;
     Chunk ch[G_MAX_CHUNKS];
     TCache tc[G_TCACHE];
+    u32 near_slice;   /* build_slice_us, fade_band as set up (osk_grass_set_reach) */
+    f32 near_fade;
     u8 *heap_mem;
     OskShimHeap *heap;
     u32 frame;
@@ -113,6 +122,10 @@ static struct {
 /* T-SPIKE: a chunk build in progress (one at a time; phase 2 is time-sliced over frames, OskGrassConfig.build_slice_us) */
 typedef struct Grp { u16 type, sub; u32 inst_first, inst_count, inst0, vfirst, vcount, ifirst, icount; } Grp;
 static Grp s_grp[G_MAX_SUBS];
+#ifdef OSK_CTR
+static u8 compact138[G_MAX_SUBS];
+static unsigned original138;
+#endif
 static OskMaterialTextures s_btex[G_MAX_SUBS];
 static struct {
     Chunk *c;                /* NULL = none */
@@ -330,6 +343,9 @@ static void on_table(void *user, OskStreamId id, OskResult r, void *dst, u32 siz
     G.meshes_pending = 0;
     for (u32 i = 0; i < G.ntypes; i++) {
         G.gt[i].t = &G.types[i];
+#ifdef OSK_CTR
+        G.gt[i].cover126 = ground_cover126(G.types[i].mesh_key);
+#endif
         G.mesh_req[i] = request_entry(G.types[i].mesh_key, OSK_ASSET_MESH, sizeof(OskMeshHeader), i, on_mesh, &G.mesh_pend[i],
                                       &G.mesh_size[i]);
         if (G.mesh_req[i]) G.meshes_pending++;
@@ -618,7 +634,11 @@ static int expand(const OskGrassCell *gc, u32 qi, const OskTerrainHeader *th, u3
                     }
                     Inst *in = &G.inst[ni++];
                     in->type = ti;
+#ifdef OSK_CTR
+                    in->tier = grass_tier127(gfrac(ghash(hp, 9, 10)), G.cfg.far_density, G.gt[ti].cover126);
+#else
                     in->tier = gfrac(ghash(hp, 9, 10)) < G.cfg.far_density ? 0 : 1;
+#endif
                     { /* brightness (0x46245f): the land's grey times 1 - colour range, give or take a quarter of the range */
                         const f32 cr = gt->color_range > 0.f ? (gt->color_range < 1.f ? gt->color_range : 1.f) : 0.f;
                         f32 br = terr_grey(&ts) * (1.f - cr + cr * 0.25f * (gfrac(ghash(hp, 11, 12)) * 2.f - 1.f));
@@ -755,6 +775,24 @@ static int chunk_build_layout(Chunk *c) {
         return 1;
     }
     OskSynthLayout lay = osk_synth_layout(ngrp * 2, ngrp, nv, nidx);
+#ifdef OSK_CTR
+    /* Select only after the vanilla budget and bounds are known. Keep
+       logical counts in Grp for the original distance and triangle caps. */
+    original138=lay.size;
+    nv=nidx=0;
+    for (u32 j=0;j<ngrp;j++) {
+        Grp *g=&s_grp[j];
+        const OskMeshHeader *mh=G.gt[g->type].mh;
+        compact138[j]=mode138 && G.world==0x3c && (mode138==2 || g->type==17) && compatible138(mh);
+        g->vfirst=nv; g->ifirst=nidx;
+        if (compact138[j]) {
+            templates138[g->type]=mh;
+            nv+=4*g->inst_count;
+            nidx+=3*g->inst_count;
+        } else { nv+=g->vcount; nidx+=g->icount; }
+    }
+    lay=osk_synth_layout(ngrp*2,ngrp,nv,nidx);
+#endif
     void *cookie = NULL;
     u8 *mem = (u8 *)G.cfg.gpu->mesh_alloc(G.cfg.gpu->user, lay.size, &cookie);
     if (!mem) {
@@ -816,12 +854,31 @@ static void chunk_build_group(u32 gi) {
         a->index_count = g->inst0 * per_i;
         b->vertex_first = g->vfirst; /* indices are relative to the group's first vertex */
         b->vertex_count = g->vcount;
+#ifdef OSK_CTR
+        /* PICA transforms each submesh separately. Keep the two vertex
+           ranges disjoint; rebase the second range's indices below. */
+        if (grass127) {
+            b->vertex_first += a->vertex_count;
+            b->vertex_count -= a->vertex_count;
+        }
+#endif
         b->index_first = g->ifirst + a->index_count;
         b->index_count = g->icount - a->index_count;
         a->material = b->material = (u16)gi;
         memcpy(a->sphere, h->sphere, sizeof a->sphere);
         memcpy(b->sphere, h->sphere, sizeof b->sphere);
         BS.tris_far += a->index_count / 3;
+#ifdef OSK_CTR
+        if (compact138[gi]) {
+            a->flags=b->flags=PLANT138|g->type;
+            a->vertex_count=4*g->inst0;
+            b->vertex_first=a->vertex_first+a->vertex_count;
+            b->vertex_count=4*(g->inst_count-g->inst0);
+            a->index_count=3*g->inst0;
+            b->index_first=a->index_first+a->index_count;
+            b->index_count=3*(g->inst_count-g->inst0);
+        }
+#endif
         BS.inst_far += g->inst0;
     }
     omat[gi] = *srcm;
@@ -875,6 +932,9 @@ static void chunk_build_instance(u32 gi, u32 ii) {
     f32 isc = 1.f / sqrtf(m[2] * m[2] + m[6] * m[6] + m[10] * m[10]);
     u32 vo = BS.vo, io = BS.io;
     u32 local = (vo - g->vfirst);
+#ifdef OSK_CTR
+    if (grass127 && ii >= g->inst0) local -= g->inst0 * sm->vertex_count;
+#endif
     /* Skyrim lights grass with the instance's up axis, not the bent blade normals (smooth meadow shading): every
      * vertex gets the instance's local +Z in world space. */
     s8 up[3];
@@ -885,6 +945,23 @@ static void chunk_build_instance(u32 gi, u32 ii) {
     const int vc = BS.vc;
     const f32 z0 = BS.z0, zs = BS.zs;
     const u32 shade = BS.dst[g->inst_first + ii].shade; /* GRAS colour range (255 = none) */
+#ifdef OSK_CTR
+    if (compact138[gi]) {
+        _Static_assert(sizeof(Plant138)<=4*sizeof(OskSynthVert),"instance fits chunk");
+        Plant138 point={.shade=(u8)shade};
+        memcpy(point.m,m,sizeof point.m);
+        memcpy(point.up,up,sizeof point.up);
+        memset(ov+vo,0,4*sizeof *ov);
+        memcpy(ov+vo,&point,sizeof point);
+        /* The first third of each tier's index span addresses points. */
+        u32 start=ii<g->inst0?0:g->inst0;
+        u32 count=ii<g->inst0?g->inst0:g->inst_count-g->inst0;
+        for (u32 k=0;k<3;k++) oi[g->ifirst+3*start+ii-start+k*count]=(u16)(ii-start);
+        BS.vo+=4;
+        BS.io+=3;
+        return;
+    }
+#endif
     for (u32 v = 0; v < sm->vertex_count; v++) {
         const u8 *s0 = sv + (size_t)v * stride;
         const s16 *q = (const s16 *)s0;
@@ -1006,6 +1083,21 @@ static int chunk_build_step(u32 budget_us) {
     memcpy(c->bmin, BS.mn, sizeof BS.mn);
     memcpy(c->bmax, BS.mx, sizeof BS.mx);
     G.st.gpu_bytes += BS.lay.size;
+#ifdef OSK_CTR
+    if (G.st.gpu_bytes>stats138.peak) stats138.peak=G.st.gpu_bytes;
+    stats138.builds++;
+    stats138.us+=BS.us;
+    stats138.expanded+=original138;
+    stats138.stored+=BS.lay.size;
+    for (u32 j=0;j<BS.ngrp;j++) {
+        const Grp *g=s_grp+j;
+        stats138.byType[g->type]+=g->inst_count;
+        if (compact138[j]) {
+            stats138.compact[g->type]+=g->inst_count;
+            stats138.points+=g->inst_count;
+        }
+    }
+#endif
     G.st.chunks_built++;
     G.st.last_build_us = BS.us;
     G.st.last_build_steps = BS.steps;
@@ -1083,15 +1175,23 @@ static void select_chunks(const f32 cam[3]) {
     }
 }
 
-static void chunk_builds(u32 slice_us) {
+static void chunk_builds(const f32 cam[3], u32 slice_us) {
     u32 builds = 0;
     if (BS.c) { /* T-SPIKE: continue the sliced build first */
         chunk_build_step(slice_us);
         builds = G.cfg.max_builds_per_frame; /* one build's time per frame */
     }
-    for (u32 i = 0; i < G_MAX_CHUNKS && builds < G.cfg.max_builds_per_frame; i++) {
-        Chunk *c = &G.ch[i];
-        if (!c->used || c->built) continue;
+    u8 tried[G_MAX_CHUNKS] = {0};
+    while (builds < G.cfg.max_builds_per_frame) {
+        Chunk *c = NULL; /* the nearest one missing */
+        f32 best = 0.f;
+        for (u32 i = 0; i < G_MAX_CHUNKS; i++) {
+            if (!G.ch[i].used || G.ch[i].built || tried[i]) continue;
+            const f32 d = chunk_dist(&G.ch[i], cam);
+            if (!c || d < best) c = &G.ch[i], best = d;
+        }
+        if (!c) break;
+        tried[c - G.ch] = 1;
         int r = chunk_build_begin(c);
         if (r == 2) {
             r = chunk_build_step(slice_us);
@@ -1146,7 +1246,7 @@ void osk_grass_idle(void) {
     if (!G.init || !G.h || G.loading || G.parked || !G.cfg.enabled) return;
     chunks_rebind();
     select_chunks(s_idle_cam);
-    chunk_builds(1u); /* the shortest slice: the bulk of a build runs in osk_grass_frame, beside the render thread */
+    chunk_builds(s_idle_cam, 1u); /* the shortest slice: the bulk of a build runs in osk_grass_frame, beside the render thread */
 }
 
 void osk_grass_frame(const OskFrameView *v, OskDrawList *out, u32 world_form) {
@@ -1170,7 +1270,7 @@ void osk_grass_frame(const OskFrameView *v, OskDrawList *out, u32 world_form) {
     } else {
         chunks_rebind();
         select_chunks(v->cam_pos);
-        chunk_builds(G.cfg.build_slice_us);
+        chunk_builds(v->cam_pos, G.cfg.build_slice_us);
     }
     u32 resident = 0, nvis = 0;
     struct { Chunk *c; f32 pd, t, rd; int far; } vis[G_MAX_CHUNKS];
@@ -1313,6 +1413,21 @@ OskResult osk_grass_init(const OskGrassConfig *cfg) {
     }
     G.init = 1;
     return OSK_OK;
+}
+
+void osk_grass_set_reach(f32 radius, f32 full, u32 max_tris) {
+    if (!G.init) return;
+    if (!G.near_slice) G.near_slice = G.cfg.build_slice_us, G.near_fade = G.cfg.fade_band;
+    G.cfg.radius = radius, G.cfg.max_tris_drawn = max_tris;
+    if (full > 0.f) G.cfg.density_lod_distance = full;
+    if (G.R == radius) return;
+    G.R = radius;
+    const int far = radius > 2100.f; /* more squares, planted faster, and a softer edge */
+    G.cfg.max_chunks = far ? G_MAX_CHUNKS : 48;
+    G.cfg.build_slice_us = G.near_slice * (far ? 2u : 1u);
+    G.cfg.fade_band = far ? radius / 6.f : G.near_fade;
+    for (u32 i = 0; i < G_MAX_CHUNKS; i++) /* their materials carry the distance the blades fade at */
+        if (G.ch[i].used) chunk_free(&G.ch[i]);
 }
 
 void osk_grass_shutdown(void) {

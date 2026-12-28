@@ -1,0 +1,9 @@
+.out pos position
+.out uv texcoord1
+.out base texcoord0
+.proc main
+    mov pos, v0
+    mov uv.xy, v1
+    mov base.xy, v1.zz
+    end
+.end

@@ -18,6 +18,15 @@
 #include "platform/platform.h"
 #include "platform/file.h"
 #include "platform/ctr/timing.h"
+#include "platform/ctr/anim148.h"
+#include "profile144.h"
+#include "core146.h"
+Actor144 actor144;
+int sample144;
+static bool profile144;
+static bool animation148;
+static bool geometry149,kick150,pipeline161,skin163;
+static bool probe151,probeOff151;
 static bool gpu_probe107;
 static bool probe109,shots109;
 bool npc111;
@@ -25,6 +34,29 @@ static bool clouds_in_vram111;
 static bool vram111,depth111,horizon111,parallel111;
 static bool short112,order112,probe112;
 static bool cull114,particles114;
+static bool pin128,stable129,compact130;
+static bool uv169;
+static bool pages170;
+static bool cities171,skin172;
+static bool gpu173;
+int rag175,sun175;
+int lookup176;
+unsigned aliasHits176,aliasMiss176,refSkips176,abilityHits176,checks176,errors176;
+unsigned ragFrames175,ragJobs175,sunMiss175,sunFallback175;
+static bool seams131;
+static bool unlocked139,shortPoll141;
+static unsigned polls141;
+#include "plants138.h"
+unsigned mode138;
+Stats138 stats138;
+const OskMeshHeader *templates138[TYPES138];
+static bool matrices132,lighting135;
+int idle133,gaze134;
+unsigned skipped133,blended133,deferred134;
+static unsigned pinned128,held129,packed130,draws130;
+bool decor126,grass127;
+unsigned rocks126,detail126,thinned127;
+static unsigned grassParts127,grassVertices127,grassTris127,duplicates127;
 static bool overlap118,attributes119,sort120,residency121;
 static u64 wait118;
 static unsigned late118;
@@ -36,9 +68,33 @@ static void options111(void) {
     if (gpu_probe107) return;
     FILE *fp=fopen("sdmc:/OpenSK111.cfg","rb");
     if (!fp) return;
-    char opts[24]={0};
+    char opts[32]={0};
     fgets(opts,sizeof opts,fp);
     fclose(fp);
+    unlocked139=strchr(opts,'9')!=NULL;
+    ctr_mode160=strchr(opts,'b')?2:strchr(opts,'a')?1:0;
+    profile144=strchr(opts,'4')!=NULL;
+    ctr_profile147=profile144;
+    ctr_mixer3_requested=strchr(opts,'3')!=NULL;
+    animation148=strchr(opts,'5')!=NULL;
+    geometry149=animation148 && strchr(opts,'1')!=NULL;
+    kick150=strchr(opts,'2')!=NULL;
+    pipeline161=geometry149 && kick150 && strchr(opts,'c')!=NULL;
+    skin163=strchr(opts,'o')!=NULL;
+    uv169=strchr(opts,'u')!=NULL;
+    cities171=strchr(opts,'r')!=NULL;
+    skin172=geometry149 && strchr(opts,'s')!=NULL;
+    gpu173=skin172 && strchr(opts,'m')!=NULL;
+    rag175=animation148 && strchr(opts,'d')!=NULL;
+    sun175=strchr(opts,'v')!=NULL;
+    lookup176=strchr(opts,'z')?2:strchr(opts,'q')?1:0;
+    pages170=pipeline161 && strchr(opts,'p')!=NULL && !uv169 && !strchr(opts,'U') && !strchr(opts,'E');
+    probe151=strchr(opts,'0')!=NULL;
+    OSK_LOGI("CTR149 geometry %u kick150 %u",geometry149,kick150);
+    OSK_LOGI("CTR145 requested %u",ctr_mixer3_requested);
+    OSK_LOGI("CTR144 enabled %u",profile144);
+    shortPoll141=strchr(opts,'6')!=NULL;
+    OSK_LOGI("CTR139 unlocked %u poll_us %u",unlocked139,shortPoll141?100:500);
     vram111=strchr(opts,'V')!=NULL;
     depth111=strchr(opts,'Z')!=NULL;
     horizon111=strchr(opts,'H')!=NULL;
@@ -54,6 +110,22 @@ static void options111(void) {
     npc111=strchr(opts,'N')!=NULL;
     cull114=strchr(opts,'C')!=NULL;
     particles114=strchr(opts,'B')!=NULL;
+    decor126=strchr(opts,'D')!=NULL;
+    grass127=strchr(opts,'G')!=NULL;
+    pin128=geometry149 || (strncmp(opts,"OFF",3)!=0 && strchr(opts,'F')!=NULL);
+    stable129=strchr(opts,'L')!=NULL;
+    compact130=strchr(opts,'U')!=NULL;
+    seams131=strchr(opts,'J')!=NULL;
+    mode138=strchr(opts,'8')?2:strchr(opts,'7')?1:0;
+    OSK_LOGI("CTR138 mode %u",mode138);
+    matrices132=strchr(opts,'X')!=NULL;
+    idle133=strchr(opts,'Y')!=NULL;
+    gaze134=strchr(opts,'W')!=NULL;
+    lighting135=strchr(opts,'E')!=NULL;
+    OSK_LOGI("CTR135 matrices %d idle %d gaze %d light %d",matrices132,idle133,gaze134,lighting135);
+    OSK_LOGI("CTR131 seams %d",seams131);
+    OSK_LOGI("CTR130 pin %d stable %d compact %d",pin128,stable129,compact130);
+    OSK_LOGI("CTR127 decor %d grass %d",decor126,grass127);
     short112=strchr(opts,'S')!=NULL;
     order112=strchr(opts,'I')!=NULL;
     probe112=!strcmp(opts,"A") || !strcmp(opts,"A\n") || !strcmp(opts,"A\r\n");
@@ -123,7 +195,10 @@ static void cancel(void *user,void *cookie) {
     linearFree(cookie);
 }
 static void release(void *user,u32 id) { invalidate_mesh(id); cancel(user,(void *)(uintptr_t)id); }
-static u32 mesh(void *user,void *p,const OskMaterialTextures *m) { return (uintptr_t)p; }
+static u32 mesh(void *user,void *p,const OskMaterialTextures *m) {
+    hint158(p);
+    return (uintptr_t)p;
+}
 static u32 tex(void *user,void *p,u32 mip) { return (uintptr_t)p; }
 static u32 land(void *user,void *p,const u32 layers[4][5]) { ++terrain; return (uintptr_t)p; }
 static const OskGpuApi ctr_gpu={
@@ -296,12 +371,19 @@ static void simulate(void) {
     maestro96=option=='u';
     city_walk96=option=='W' || option=='w' || walk_unlocked96;
     walk_turn96=option!='w'?1.22173f:0.f;
-    solitude96=option=='S' || city_sound96 || city_cold96 || city_walk96;
+    decals143=option=='d';
+    meadow138=option=='g' || decals143;
+    solitude96=option=='S' || city_sound96 || city_cold96 || city_walk96 || meadow138;
     if (solitude96) {
         cfg.world_form_id=SOLITUDE96;
         const float *spawn=city96[city_cold96?2:0];
         memcpy(cfg.spawn,spawn,sizeof cfg.spawn);
         cfg.spawn_heading=spawn[3]+(city_walk96?walk_turn96:0.f);
+        if (meadow138) {
+            cfg.world_form_id=0x3c;
+            memcpy(cfg.spawn,decals143?probePos143[0]:meadowPos138[0],sizeof cfg.spawn);
+            cfg.spawn_heading=0.f;
+        }
     }
     helgen_probe95=option=='H' || cart_probe96;
     level_probe95=option=='K';
@@ -311,6 +393,9 @@ static void simulate(void) {
     if (!mode && getenv("CTR_BENCH")) option=*getenv("CTR_BENCH");
     if (mode) fclose(mode);
     options111();
+    clock160("boot");
+    probe151=probe151 && (cart_probe96 || dungeon117 || solitude96 || helgen_probe95);
+    if (ctr_mixer3_requested) probe146();
     if (cull114) flags109|=CULL109;
     if (particles114) {
         quality.ptc_emitters=160;
@@ -359,14 +444,21 @@ static void simulate(void) {
         parallel111=false;
     }
     if (option!='T') {
+        if (animation148) ctr_anim148_init((cart_probe96 || helgen_probe95 || solitude96 || dungeon117)
+                                          && invalid_id146);
         early_gpu=option=='E';
         scale_scene=option=='R' && low_target;
         adaptive93=fe93_was_interactive();
         detail_only=option=='B';
         bool short_run=option=='X' || option=='C' || option=='P' || dialogue_probe93 || level_probe95;
         bool new_game=fe93_was_interactive() && fe93_action()==FE93_ACT_PLAY;
+        if (!short_run) start158();
+        clock160("play");
         play56(option=='R' || option=='E' || detail_only || short_run || solitude96 || dungeon117,short_run,
                cart_probe96 || new_game);
+        stop158();
+        clock160("end");
+        ctr_anim148_stop();
         osk_app_shutdown();
         memory("engine released");
         osk_log_flush();
@@ -546,6 +638,7 @@ int main(void) {
     simulate();
     if (interactive || exit_after_run93) {
         gfxExit();
+        free151();
         OSK_LOGI("CTR93 exit graphics released");
         osk_log_shutdown();
         return 0;
@@ -558,5 +651,6 @@ int main(void) {
         gspWaitForVBlank();
     }
     gfxExit();
+    free151();
     return 0;
 }

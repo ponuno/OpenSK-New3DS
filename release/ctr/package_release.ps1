@@ -1,9 +1,9 @@
 param(
-    [string]$Cia = 'build\ctr-opensk\OpenSK-Skyrim-New3DS.cia',
+    [string]$Cia = 'build\ctr-180\OpenSK-Skyrim-New3DS.cia',
     [string]$ConverterZip = 'build\OpenSK-3DS-Windows-x64.zip',
-    [string]$Linux = 'build\OpenSK-3DS-Linux-x64.tar.gz',
-    [string]$Mac = 'build\OpenSK-3DS-macOS-source.tar.gz',
-    [string]$OutDir = 'build\release-ctr-first',
+    [string]$Linux = 'build\OpenSK-3DS-Linux-x64.AppImage',
+    [string]$Mac = 'build\OpenSK-3DS-macOS-arm64.zip',
+    [string]$OutDir = 'build\release-ctr-second',
     [string]$Status = 'release-candidate'
 )
 $ErrorActionPreference = 'Stop'
@@ -18,6 +18,27 @@ if (!(Test-Path -LiteralPath (Join-Path $root 'LICENSE') -PathType Leaf)) {
     throw 'Missing repository LICENSE'
 }
 $ciaPath = Resolve-Input $Cia
+# makerom produces a single unencrypted NCCH. Check its actual ExeFS entry
+# before staging, since HOME diagnostic builds share the release Title ID.
+$ciaBytes = [IO.File]::ReadAllBytes($ciaPath)
+$ncch = 0
+foreach ($offset in 0,8,12,16) {
+    $ncch += ([int64][BitConverter]::ToUInt32($ciaBytes,$offset) + 63) -band -64
+}
+if ([Text.Encoding]::ASCII.GetString($ciaBytes,$ncch+256,4) -cne 'NCCH') { throw 'Missing CIA application content' }
+$exefs = $ncch + 512 * [BitConverter]::ToUInt32($ciaBytes,$ncch+0x1a0)
+$bannerHash = (Get-FileHash (Join-Path $root 'engine\app\ctr\home96\banner.bnr') -Algorithm SHA256).Hash
+$actualBanner = ''
+for ($entry = $exefs; $entry -lt $exefs+160; $entry += 16) {
+    if ([Text.Encoding]::ASCII.GetString($ciaBytes,$entry,8).TrimEnd([char]0) -cne 'banner') { continue }
+    $start = $exefs + 512 + [BitConverter]::ToUInt32($ciaBytes,$entry+8)
+    $size = [BitConverter]::ToUInt32($ciaBytes,$entry+12)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $actualBanner = [BitConverter]::ToString($sha.ComputeHash($ciaBytes,$start,$size)).Replace('-','') }
+    finally { $sha.Dispose() }
+    break
+}
+if ($actualBanner -ne $bannerHash) { throw 'CIA must contain the home96 3D HOME Menu banner' }
 $zipPath = Resolve-Input $ConverterZip
 $linuxPath = Resolve-Input $Linux
 $macPath = Resolve-Input $Mac
@@ -27,8 +48,8 @@ New-Item -ItemType Directory -Force -Path $out | Out-Null
 # Public files only. Never copy game data, saves, logs, keys or local paths.
 Copy-Item -LiteralPath $ciaPath -Destination (Join-Path $out 'OpenSK-Skyrim-New3DS.cia') -Force
 Copy-Item -LiteralPath $zipPath -Destination (Join-Path $out 'OpenSK-3DS-Windows-x64.zip') -Force
-Copy-Item -LiteralPath $linuxPath -Destination (Join-Path $out 'OpenSK-3DS-Linux-x64.tar.gz') -Force
-Copy-Item -LiteralPath $macPath -Destination (Join-Path $out 'OpenSK-3DS-macOS-source.tar.gz') -Force
+Copy-Item -LiteralPath $linuxPath -Destination (Join-Path $out 'OpenSK-3DS-Linux-x64.AppImage') -Force
+Copy-Item -LiteralPath $macPath -Destination (Join-Path $out 'OpenSK-3DS-macOS-arm64.zip') -Force
 foreach ($name in 'README.md','README.ru.md','RELEASE_NOTES.md','CREDITS.md','SD_LAYOUT.txt') {
     Copy-Item -LiteralPath (Join-Path $docs $name) -Destination (Join-Path $out $name) -Force
 }
@@ -53,9 +74,10 @@ $sumText = ($entries | ForEach-Object { "$($_.sha256)  $($_.name)" }) -join "`n"
 $manifest = [ordered]@{
     project = 'OpenSK: Skyrim'
     platform = 'New Nintendo 3DS / New Nintendo 2DS'
-    base = 'OpenSK-Vita v1.1.3 (5b39dedc)'
+    base = 'OpenSK-Vita v1.3.0 (ef6051cd)'
     title_id = '0004000000f73800'
-    version = '1.1.3'
+    version = '1.3.0'
+    home_banner_sha256 = $bannerHash.ToLowerInvariant()
     status = $Status
     generated_utc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     files = $entries

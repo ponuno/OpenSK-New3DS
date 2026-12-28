@@ -315,6 +315,9 @@ static void horizon_fog(C3D_FVec eye) {
     GSPGPU_FlushDataCache(hz_mesh,HZ_ROW*HZ_ROW*sizeof(RwVertex));
 }
 
+#ifdef HZ_CACHE111
+#include "app/ctr/cards161.h"
+#endif
 static void draw_horizon(const Camera *cam,bool maps,bool draw_cards) {
     if (!hz_points) return;
     bool textured=maps && use_maps && hz_colour.data;
@@ -423,16 +426,16 @@ static void draw_horizon(const Camera *cam,bool maps,bool draw_cards) {
             }
             RwDraw bounds={.center={r->x,r->y,r->z},.radius=r->radius};
             if (!visible(cam,&bounds,HZ94_RANGE)) continue;
-            // Only a mesh that survived the current frame's geometry budget
-            // can hide its card. Large buildings can extend beyond 11000.
-            bool present=lod_present(r->x,r->y,bridge->z,radius);
-            if (bridge->last && (bridge->last>>1)==epoch-1 && (bridge->last&1)!=present) {
-                if (present) lod_to3d++; else lod_to2d++;
+            bool back=hz_crops?near_card:r->model>=HZ_LARGE;
+            if (job149.active) {
+                int slot=back?HZ_BATCH-1-(n-large):large++;
+                horizon_card(r,dx,dy,dz,sqrtf(d2),slot);
+                pending161[n++]=(Card161){k,slot,radius,d2,back};
+                if (n==HZ_BATCH) resolve161(&n,&large);
+                continue;
             }
-            bridge->last=(epoch<<1)|present;
-            if (present) { lod_matched++; continue; }
-            if (d2<(5800+r->radius)*(5800+r->radius)) lod_fallback++;
-            int slot=(hz_crops?near_card:r->model>=HZ_LARGE)?HZ_BATCH-1-(n-large):large++;
+            if (covered161(k,radius,d2)) continue;
+            int slot=back?HZ_BATCH-1-(n-large):large++;
 #else
             // A card across the boundary is still a distant LOD. Reject
             // magnified sprites even if their origin is in another region.
@@ -450,6 +453,9 @@ static void draw_horizon(const Camera *cam,bool maps,bool draw_cards) {
             if (r->tree) ++hz_trees; else ++hz_buildings;
         }
     }
+#ifdef HZ_CACHE111
+    if (job149.active && n) resolve161(&n,&large);
+#endif
     if (!n) return;
     bind_program(hz_blend?&cards:&mapped,&far_matrix);
     // Blend RGB towards haze, not towards arbitrary geometry behind a tree.

@@ -12,13 +12,20 @@ def parse(path):
         if not stamp:
             continue
         t, msg = float(stamp[1]), stamp[2]
-        if msg.startswith(("CTR110 maps ", "CTR111 VRAM ", "CTR114 cull ", "CTR122 overlap ")):
+        if msg.startswith(("CTR110 maps ", "CTR111 VRAM ", "CTR114 cull ", "CTR122 overlap ",
+                           "CTR127 decor ", "CTR130 pin ", "CTR131 seams ", "CTR135 matrices ", "CTR135 end ",
+                           "CTR138 mode ", "CTR139 unlocked ", "CTR145 mixer target ",
+                           "CTR148 observed ", "CTR149 geometry ", "CTR149 jobs ", "CTR156 frames ",
+                           "CTR91 GPU kicks ", "CTR157 groups ", "CTR158 submitted ", "CTR159 records ")):
             config.append(msg)
         stage = re.search(r"stage MQ101 (\d+)$", msg)
         if stage:
             stages.setdefault(int(stage[1]), t)
-        if msg.startswith(("CTR91 play frames ", "CTR91 profile interior 0 ", "CTR105 skin stage ")):
-            for name, value in re.findall(r"(recent|app|render|GPU|skin stage) ([\d.]+)", msg):
+        if msg.startswith("CTR150 "):
+            samples.extend((t, name, float(value)) for name, value in
+                           re.findall(r"(overlap|join|blocked|lead) ([\d.]+)", msg))
+        if msg.startswith(("CTR91 play frames ", "CTR91 profile interior 0 ", "CTR105 skin stage ", "CTR91 simulation ", "CTR140 cap ")):
+            for name, value in re.findall(r"(recent|app|render|GPU|skin stage|actors|models|frame wait|pace|slept|over40|game|world|quest|combat) ([\d.]+)", msg):
                 if name != "recent" or ("interior 0" in msg and float(value)>0):
                     samples.append((t, name, float(value)))
     print(path, *config, sep="\n  ")
@@ -30,7 +37,8 @@ def window(run, start, end):
     if start not in stages or end not in stages:
         return None
     result = []
-    for field in ("recent", "app", "render", "skin stage", "GPU"):
+    for field in ("recent", "app", "render", "skin stage", "GPU", "actors", "models", "frame wait", "pace", "slept", "over40",
+                  "overlap", "join", "blocked", "lead", "game", "world", "quest", "combat"):
         vals = [v for t, name, v in samples if stages[start] <= t < stages[end] and name == field]
         if field == "recent":
             if not vals:
@@ -44,7 +52,8 @@ if __name__ == "__main__":
     if len(sys.argv) != 3:
         sys.exit("Usage: compare_mq122.py baseline.txt candidate.txt")
     runs = [parse(p) for p in sys.argv[1:]]
-    print("MQ101    samples    FPS      delta   app ms    render ms    skin ms    GPU ms")
+    print("Early submission: GPU ms excludes early work. Worker times can overlap frame wait.")
+    print("MQ101    samples    FPS      delta   app ms    render ms    skin ms    GPU ms    actors ms    models ms    wait ms    pace ms    slept %    over40 %    overlap ms    join ms    blocked ms    lead ms    game ms    world ms    quest ms    combat ms")
     for start, end in [(10,20), (20,25), (25,30), (30,40), (40,70), (70,82)]:
         a, b = [window(r, start, end) for r in runs]
         if not a or not b:

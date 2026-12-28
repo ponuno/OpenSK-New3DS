@@ -21,7 +21,7 @@ int main(int argc, char **argv) {
     FILE *index = std::fopen((dir+"maps58.idx").c_str(),"rb");
     FILE *pixels = std::fopen((dir+"maps58.bin").c_str(),"rb");
     u32 count;
-    CHECK(index && pixels && std::fread(&count,4,1,index)==1 && count && count<=8192);
+    CHECK(index && pixels && std::fread(&count,4,1,index)==1 && count && count<=9215);
     for (u32 i=0; i<count; ++i) {
         u64 key;
         u32 offset, rgb;

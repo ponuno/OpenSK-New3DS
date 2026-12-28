@@ -2,8 +2,8 @@
 // transform. Positions refer to the 960x544 movie, never the device pixels.
 static struct {
     char name[192],body[768],type[96],stats[3][64],values[3][48];
-    char weight[32],gold[32];
-    float first;
+    char weight[32],gold[32],source[128],action[64],all[64];
+    float first,stat_x[2][3];
 } card;
 static void clear_card86(void) {
     memset(&card,0,sizeof card);
@@ -11,8 +11,13 @@ static void clear_card86(void) {
 }
 void ctr_field(const char *s,unsigned len,float x,float y,unsigned rgba) {
     if (!layout86 || !len || (rgba>>24)<48) return;
+    bool loot=ui_swf.menu==&swf_menu_container;
+    if (loot && x<157 && y>265 && y<295)
+        snprintf(card.source,sizeof card.source,"%.*s",(int)len,s);
     if (y>480) {
-        if (tab83==ITEMS83 && (rgba&255)>200 && x>715 && x<850) {
+        if (loot && x>85 && x<205)
+            snprintf(x<140?card.action:card.all,sizeof card.action,"%.*s",(int)len,s);
+        if ((loot || tab83==ITEMS83) && (rgba&255)>200 && x>715 && x<850) {
             char *out=x<780?card.weight:card.gold;
             snprintf(out,sizeof card.weight,"%.*s",(int)len,s);
         }
@@ -39,12 +44,48 @@ void ctr_field(const char *s,unsigned len,float x,float y,unsigned rgba) {
         else if (y>390 || len>36) FIELD(body);
         else {
             int i=x<610?0:x<680?1:2;
-            if ((rgba&255)>200) FIELD(values[i]);
+            bool value=(rgba&255)>200;
+            if (loot) {
+                /* The movie re-centres two- and three-column cards and
+                   right-aligns the numbers. Match by order, not fixed x. */
+                float *pos=card.stat_x[value];
+                for (i=0;i<3 && pos[i] && pos[i]<x;i++) {}
+                if (i==3) return;
+                if (pos[i]!=x) for (int j=2;j>i;j--) {
+                    pos[j]=pos[j-1];
+                    if (value) memcpy(card.values[j],card.values[j-1],sizeof card.values[j]);
+                    else memcpy(card.stats[j],card.stats[j-1],sizeof card.stats[j]);
+                }
+                pos[i]=x;
+            }
+            if (value) FIELD(values[i]);
             else FIELD(stats[i]);
         }
     }
 #undef FIELD
     if (dst) snprintf(dst,cap,"%.*s",(int)len,s);
+}
+static void loot_card93(void) {
+    background88(JOURNAL83);
+    label83(5,5,310,gold83,*card.source?card.source:L93(container),true);
+    text86(5,25,310,white83,card.name,true,true);
+    rule83(55);
+    int cols=card.stat_x[0][2]?3:card.stat_x[0][1]?2:1;
+    for (int i=0;i<cols;i++) {
+        int w=316/cols;
+        label83(2+w*i,64,w,silver83,card.stats[i],true);
+        text86(2+w*i,81,w,white83,card.values[i],true,true);
+    }
+    wrap83(card.body,108,2);
+    char line[160];
+    snprintf(line,sizeof line,L93(gold),card.weight,card.gold);
+    label83(3,149,314,silver83,line,true);
+    if (*card.all) snprintf(line,sizeof line,"Y   %s",card.all);
+    label83(3,170,314,gold83,*card.all?line:L93(side),true);
+    rule83(192);
+    pad_button93(4,154,L93(pad_back));
+    snprintf(line,sizeof line,"A   %s",card.action);
+    pad_button93(162,154,*card.action?line:L93(transfer));
 }
 static void card86(void) {
     background88(tab83);

@@ -6,7 +6,7 @@
 
 [Installation](#installation) · [Controls](#controls) · [Updating](#updating) · [Troubleshooting](#troubleshooting) · [Support](#support)
 
-OpenSK is an independent, open-source engine for The Elder Scrolls V: Skyrim (2011). This port is based on OpenSK-Vita and uses game data from your own copy of the game.
+OpenSK is an independent, open-source engine for The Elder Scrolls V: Skyrim (2011). This port is based on [OpenSK-Vita v1.3.0](https://github.com/j-w-i/OpenSK-Vita/releases/tag/v1.3.0) and uses game data from your own copy of the game.
 
 > [!IMPORTANT]
 > **Game files are not included.** You need your own legally obtained copy of Skyrim for Windows. A PC converter prepares the data for your SD card. Once setup is complete, you can play without a PC.
@@ -21,8 +21,8 @@ OpenSK is an independent, open-source engine for The Elder Scrolls V: Skyrim (20
 | **Homebrew** | Luma3DS custom firmware and a CIA installer such as FBI. |
 | **Storage** | A FAT32 SD card and several gigabytes of free space on both the PC and the card. Check the finished output folder for the exact size. |
 | **Game data** | The Elder Scrolls V: Skyrim (2011) for Windows with `Skyrim.esm` and `Update.esm`. Special Edition is not supported. |
-| **Converter** | Windows 10/11 x64 and `OpenSK-3DS-Windows-x64.zip` from the same release. |
-| **Audio** | FFmpeg is bundled in the converter ZIP. Voice dialogue requires an installed voice archive and a selected voice language. |
+| **Converter** | Windows 10/11 x64, Linux x64 (glibc 2.28+) or macOS 12+ on Apple Silicon (experimental). |
+| **Audio** | FFmpeg is bundled with the converters. Voice dialogue requires an installed voice archive and a selected voice language. |
 
 ## Installation
 
@@ -34,10 +34,16 @@ Extract the release archive. It contains two main files:
 | --- | --- |
 | `OpenSK-Skyrim-New3DS.cia` | The game for New 3DS. Copy it to the SD card and install it with FBI. |
 | `OpenSK-3DS-Windows-x64.zip` | The Windows converter. Extract the whole folder and run `OpenSK.exe`. |
+| `OpenSK-3DS-Linux-x64.AppImage` | Allow execution in file properties, then double-click. |
+| `OpenSK-3DS-macOS-arm64.zip` | Extract and open **OpenSK Converter.app**. Apple Silicon only, untested and not notarized. |
 
 Use a CIA and converter from the same release. Older or mismatched data packs may fail to load.
 
-### 2. Convert your Skyrim data on Windows
+### 2. Convert your Skyrim data
+
+**Linux and macOS:** [Open the converter](release/ctr/README.md#installation), choose Skyrim's `Data` directory, a separate output directory, profile and languages. Click **Convert**, then **Verify**. Continue with step 3.
+
+**Windows**
 
 Use simple paths with Latin characters for the game, converter, and output folder. For example:
 
@@ -128,7 +134,7 @@ The **top screen** shows the game world. The **lower touchscreen** is used for t
 
 1. Back up `3ds/OpenSK/`, especially `saves/` and any `settings_intro95.cfg` / `.oss` files.
 2. Install the new CIA with FBI. Existing data and saves remain in place.
-3. Check the release notes. If the data format or converter changed, reconvert and replace **all** files in `OpenSK` from the new run.
+3. When upgrading from the first release to the v1.3.0 base, **reconvert your game data** with the matching converter. Copy the full output, including `wardrobe.osk`. Keep your `saves/` directory and `settings93.cfg`.
 4. The CTR save image buffer is **1 MiB**. Do not power off the console while a save is being written.
 
 > [!WARNING]

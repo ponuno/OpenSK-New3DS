@@ -1,0 +1,9 @@
+.out pos position
+.out tint color
+.out uv texcoord0
+.proc main
+    mov pos, v0
+    mov tint, v1
+    mov uv, v2
+    end
+.end

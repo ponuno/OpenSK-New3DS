@@ -80,6 +80,29 @@ class Ctr(options95.Options, World):
         self.stage_player()
         self.stage_chargen()
 
+    def stage_actors(self):
+        super().stage_actors()
+        # Vita 1.3: keep additional armour and sleeves in a separate mesh
+        # archive. build_maps reads texture paths from the staging directory.
+        work = Path(self.scratch("wardrobe"))
+        raw = work/"missing.txt"
+        with raw.open("wb") as stream:
+            self.run(sys.executable, "-I", "-X", "utf8", SCRIPTS/"pak_missing.py",
+                     self.o("wardrobe_needed.txt"),
+                     *(self.o(n+".osk") for n in ("actors","actors_npc","player_skin","chargen")),
+                     stdout=stream)
+        self.write_lines(self.o("wardrobe95.txt"), self.read_lines(raw))
+        rc = self.call([self.t("osk-skin"), "--outdir", work.as_posix(), "--data", self.data,
+                        "--list", self.o("wardrobe95.txt"), "--variants", self.o("actors_variants.txt"),
+                        "--anims", self.o("anims.osk"), "--out", self.o("wardrobe.osk.tmp"),
+                        "--report", self.o("wardrobe_report")] + self.th)
+        if rc not in (0, 1):
+            raise vita.StageFail(f"osk-skin wardrobe failed ({rc})")
+        if rc:
+            self.echo("wardrobe: skipped models without a skin; see wardrobe_report.txt")
+        self.publish("wardrobe.osk")
+        self.write_lines(self.o("wardrobe_textures.txt"), self.read_lines(work/"actors_textures_referenced.txt"))
+
     def stage_fx(self):
         # CTR stores the textures separately in a single tiled, indexed file.
         d, o = self.data, self.o
@@ -253,7 +276,7 @@ def main():
                   ("skin95",lambda: stage_skin95(c,args.profile)),
                   ("etc1",lambda: c.run(sys.executable, "-I", SCRIPTS/"maps110.py", tmp, c.o("maps110.bin"))),
                   ("audio",c.stage_audio95))
-        voice_files = options95.convert(c, stages, args, vita)
+        optional_files = options95.convert(c, stages, args, vita)
         names = [n+".osk" for n in (CORE+" "+PACKS).split()] + [m+".oswz" for m in vita.UI_MOVIES]
         (Path(tmp)/"language93.txt").write_bytes((lang+"\n").encode("ascii"))
         names += ["chargen.osk","chargen_tex.osk","skillsky.osk","hud95.bin","panels88.bin","radar88.bin",
@@ -261,7 +284,7 @@ def main():
         names += ["sounds.osk","music.osk","soundscape.osk"]
         names += list(MENU_FILES)
         names += [n+".osk" for n in WORLD] + SIDE_FILES
-        names += voice_files
+        names += optional_files
         if (Path(tmp)/"letters.osk").is_file():
             names.append("letters.osk")
         missing = [n for n in names if not (Path(tmp)/n).is_file()]

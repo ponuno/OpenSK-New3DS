@@ -1,0 +1,30 @@
+; c0,c1 are the shared edge. c2.z > 0 requests reuse of slots 0 and 1.
+.gsh fixed c3 c0 3
+.entry triangle
+.constf k(0,1,-0.5,0)
+.out pos position
+.out tint color
+.proc triangle
+    mov r0, c2
+    cmp k.x, lt, lt, r0.z
+    jmpc cmp.x, corner
+    setemit 0
+    mov pos, c0
+    mov tint, k.xxxy
+    emit
+    setemit 1
+    mov pos, c1
+    mov tint, k.xxxy
+    emit
+corner:
+    setemit 2, prim
+    mov r0.z, k.z
+    mov pos, r0
+    ifu b15
+        mov tint, k.xyxy
+    .else
+        mov tint, k.yxxy
+    .end
+    emit
+    end
+.end

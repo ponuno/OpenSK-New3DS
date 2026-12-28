@@ -16,6 +16,7 @@ namespace OpenSkPortable
         private readonly Label[] _captions = new Label[4];
         private readonly ComboBox[] _choices = new ComboBox[4];
         private ComboBox _profile, _text, _voice, _mode;
+        private CheckBox _pvs, _spatial;
         private Label _space, _voiceHint;
         private UiButton _verify, _sd;
         private bool _verifying, _probing;
@@ -45,7 +46,11 @@ namespace OpenSkPortable
             _voiceHint = MakeLabel("Select Data to detect text and voice archives.", _fontSmall, Ui.Muted, ContentAlignment.MiddleLeft);
             _sd = new UiButton(ButtonKind.Secondary, "Find 3DS SD") { TabIndex = 8, Font = _fontBtnSmall };
             _verify = new UiButton(ButtonKind.Secondary, "Verify SHA-256") { SurfaceColor = Ui.Page };
-            _card.Controls.AddRange(new Control[] { _space, _voiceHint, _sd });
+            _pvs = new CheckBox { Text = "City visibility", ForeColor = Ui.LabelInk, Font = _fontSmall };
+            _tips.SetToolTip(_pvs, "Precompute visibility for five walled cities. May take hours on CPU.");
+            _spatial = new CheckBox { Text = "Spatial (beta)", ForeColor = Ui.LabelInk, Font = _fontSmall };
+            _tips.SetToolTip(_spatial, "Group nearby triangles and combine compatible static textures. Experimental.");
+            _card.Controls.AddRange(new Control[] { _space, _voiceHint, _sd, _pvs, _spatial });
             Controls.Add(_verify);
             _tips.SetToolTip(_profile, "Controls character detail, baked shading and textures.\nShading rays per vertex: 4 / 10 / 24. Effect sprites: 32 / 64 / 128.\nWorld texture limits (base / hero / normal):\nPerformance 128 / 256 / 64\nBalanced 256 / 512 / 128\nQuality 512 / 1024 / 256\n3DS atlas: 64 / 128 (64 for distant terrain) / 128. Interface: 128.");
             _tips.SetToolTip(_mode, "All profiles include adaptive ETC1/ETC1A4. Redo etc1 rebuilds the compressed textures.");
@@ -83,8 +88,10 @@ namespace OpenSkPortable
                 _choices[i].SetBounds(x+i*step, y+Ui.S(22), step-gap, Ui.S(28));
             }
             y += Ui.S(52);
-            _space.SetBounds(x, y, width-Ui.S(120), Ui.S(19));
-            _voiceHint.SetBounds(x, y+Ui.S(19), width-Ui.S(120), Ui.S(19));
+            _space.SetBounds(x, y, width-Ui.S(260), Ui.S(19));
+            _spatial.SetBounds(x+width-Ui.S(252), y, Ui.S(132), Ui.S(19));
+            _voiceHint.SetBounds(x, y+Ui.S(19), width-Ui.S(260), Ui.S(19));
+            _pvs.SetBounds(x+width-Ui.S(252), y+Ui.S(19), Ui.S(132), Ui.S(21));
             _sd.SetBounds(x+width-Ui.S(112), y+Ui.S(3), Ui.S(112), Ui.S(32));
             return y+Ui.S(46);
         }
@@ -92,12 +99,14 @@ namespace OpenSkPortable
         private string OptionArguments()
         {
             return " --profile " + _profile.Text + " --text " + _text.Text + " --voice " + _voice.Text +
+                (_pvs.Checked ? " --pvs" : "") +
+                (_spatial.Checked ? " --spatial" : "") +
                 (_mode.SelectedIndex == 1 ? " --rebuild" : _mode.SelectedIndex >= 2 ? " --redo " + _stages[_mode.SelectedIndex-2] : "");
         }
 
         private void EnableOptions(bool busy)
         {
-            _verify.Enabled = _sd.Enabled = _profile.Enabled = _mode.Enabled = !busy;
+            _spatial.Enabled = _pvs.Enabled = _verify.Enabled = _sd.Enabled = _profile.Enabled = _mode.Enabled = !busy;
             _voice.Enabled = !busy && !_probing && _voice.Items.Count > 1;
             _text.Enabled = !busy && !_probing && _text.Items.Count > 1;
             _btnConvert.Enabled = !busy && !_probing;

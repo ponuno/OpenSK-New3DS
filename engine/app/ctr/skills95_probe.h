@@ -66,6 +66,9 @@ static bool skills95_probe(void) {
     for (int i=0;i<3;i++)
         if (osk_app_combat_info()->av_max[i]!=before.av_max[i]+(i==2?10:0)) goto fail;
 
+    phase="skill names";
+    if (!skills95_ring_valid()) goto fail;
+    OSK_LOGI("CTR95 skills ring 18 names verified");
     phase="Armsman";
     for (int i=0;i<18 && skills95_view().skill!=0;i++)
         if (!skills95_probe_tap(298,44,2)) goto fail;

@@ -1,5 +1,8 @@
 #include "core/frame.h"
 #include "world/world.h"
+#ifdef OSK_CTR
+#include "app/ctr/detail127.h"
+#endif
 
 #include <math.h>
 #include <stdio.h>
@@ -31,6 +34,7 @@
 #include "world/occ_neon.h"
 #include "world/occlusion.h"
 #include "world/world_landscape.h"
+#include "world/world_clouds.h"
 #include "world/world_prop_int.h"
 #include "world/world_sunmap.h"
 
@@ -98,6 +102,10 @@ typedef struct CellSlot {
                             * range (drawn at full size), RANGE_FO_BIT | fade_clock = fading out, else the W.fade_in_clock
                             * value (>= 2, 31 bits) its fade-in ramp started at */
     u32 ref_total;
+#ifdef OSK_CTR
+    u32 pvs_source_hash164;
+    u32 pvs_placeholders164, pvs_mesh_count164;
+#endif
     u32 fr_frame;          /* T-FADERANGE: W.frame of the last build that judged this cell's fade ranges (0 = never) */
     u32 *ref_look;         /* n4 entries (inside soa): OskDrawItem.snow | osk_world_shade_lookup << 8 of the ref; NULL = no ref of the cell has any */
     u16 *ref_emit;         /* n4 entries (inside soa): pre-resolved emittance curve index (0xFFFF = none); NULL = no unbatched emit */
@@ -132,6 +140,8 @@ typedef struct LodActive {
     f32 *world;    /* T-L1: .btr (kind 0) vertices are local to the block's SW corner (osk/world.h): translation.
                     * A LodMtx slot: its address stays the same while the block is active (gfx keys LOD state by it) */
     OskLodCut cut; /* T-LODHOLE: hidden cells of a partly covered object block (valid when cut_on) */
+    u16 cut_land;  /* terrain: its cells that are cut out (the others of cut.rows, at the edge of the real land, stay under it) */
+    u8 cut_all;    /* every cell of it is covered: drawn for the edge only */
     u8 cut_on;     /* set by lod_emit for this frame's selection */
 } LodActive;
 /* A freed slot is not reused for two frames: the render thread may still be drawing the list that points to it. */
@@ -159,6 +169,7 @@ typedef struct WorldIdx {
 
 typedef struct WorldState {
     double lod_sim_time;
+    double cart_way; /* how far the cart being drawn has driven: its wheels (0 for everything else) */
     f32 sim_dt;
     u32 fade_clock;         /* range fade-out clock: + min(dt / 2, 0.1) * 65536 per update (Skyrim's fade-out step) */
     u32 fade_in_clock;      /* range fade-in clock: + min(dt / fFadeInTime 1.2, 0.1) * 65536 per update */
@@ -340,6 +351,7 @@ static void ph_clear(void);
 /* props that move or stand moved (world_prop_anim.c) */
 static inline int pr_hidden(const CellSlot *s, u32 ri) { return s->prop_bits && (s->prop_bits[ri >> 5] >> (ri & 31u) & 1u); }
 static void pr_emit(const OskFrameView *v, OskDrawList *out);
+static void clouds_emit(const OskFrameView *v, OskDrawList *out);
 static void dw_emit(const OskFrameView *v, OskDrawList *out);
 static void dw_clear(void);
 
@@ -576,6 +588,9 @@ void osk_world_set_stand_in_fns(OskWorldCellComesFn comes, OskWorldStandInFn wha
 }
 static void stand_ins(CellSlot *s) {
     s->nstand = 0;
+#ifdef OSK_CTR
+    s->pvs_placeholders164 = 0;
+#endif
     if (!s_stand.what) return;
     OskCellHeader *h = (OskCellHeader *)(void *)s->payload;
     OskCellRef *refs = (OskCellRef *)(void *)(s->payload + h->ref_offset);
@@ -585,6 +600,16 @@ static void stand_ins(CellSlot *s) {
     memset(W.scratch, 0, h->ref_count * sizeof *W.scratch);
     for (u32 i = 0; i < h->ref_count; i++) {
         if (!s_stand.what(s_stand.user, refs[i].form_id, &si)) continue;
+#ifdef OSK_CTR
+        /* CTR's bake masks levelled placeholders in a scratch copy. Cache
+         * the disk identity before the first runtime substitution. */
+        if (W.mode == MODE_EXTERIOR) {
+            if (!s->pvs_placeholders164++) {
+                s->pvs_source_hash164 = osk_pvs_refs_hash(refs, h->ref_count);
+                s->pvs_mesh_count164 = h->mesh_count;
+            }
+        }
+#endif
         if (si.base && si.mesh) { W.scratch[i] = 1, n++; continue; }
         refs[i].mesh_index = 0xFFFFu, refs[i].sphere[3] = 0.f;
         refs[i].flags |= OSK_REFF_MARKER;
@@ -688,7 +713,7 @@ static int parse_cell(u32 idx) {
     int want_look = 0; /* some ref of the cell carries projected snow or stands in the shade */
     int want_emit = 0; /* some unbatched ref is in the external-emittance table (pre-resolved into s->ref_emit) */
     const int snow_on = osk_world_snow_count() != 0;
-    const int emit_on = osk_world_emit_count() != 0;
+    const int emit_on = osk_world_emit_count() || osk_world_cloud_count();
     for (u32 i = 0; i < h->ref_count; i++) {
         const OskCellRef *r = &refs[i];
         if (!REF_RENDERABLE(r)) continue;
@@ -696,7 +721,7 @@ static int parse_cell(u32 idx) {
         if (!want_look) want_look = (snow_on && osk_world_snow_lookup(r->base_form_id)) || osk_world_shade_lookup(r->form_id);
         const int is_bat = nbatch && src_batch[i] != 0xFFFFu;
         nbat += is_bat;
-        if (!want_emit && emit_on && !is_bat) want_emit = osk_world_emit_curve_index(r->form_id) >= 0;
+        if (!want_emit && emit_on && !is_bat) want_emit = osk_world_emit_ref_curve(r->form_id, r->base_form_id, r->flags) >= 0;
     }
     if (nren > W.cfg.max_refs_per_cell) {
         OSK_LOGW("world: cell (%d,%d) has %u renderable refs, clamped to %u", s->gx, s->gy, nren,
@@ -857,7 +882,7 @@ static int parse_cell(u32 idx) {
     if (emit_on) { /* external emittance: pre-resolve curve index for unbatched refs, count batched */
         for (u32 j = 0; j < s->nren; j++) {
             u32 k = j < ka ? j : n4a + (j - ka);
-            s32 ci = osk_world_emit_curve_index(refs[s->ref_src[k]].form_id);
+            s32 ci = osk_world_emit_ref_curve(refs[s->ref_src[k]].form_id, refs[s->ref_src[k]].base_form_id, refs[s->ref_src[k]].flags);
             if (ci < 0) continue;
             if (k < n4a) {
                 s->has_emit = 1;
@@ -1281,6 +1306,31 @@ u8 w_cell_lod_fade(s32 x, s32 y) {
     return 0;
 }
 
+/* Whether a cell's own land is drawn (also where there is none to draw). */
+static int cell_land_drawn(s32 x, s32 y) {
+    const u32 e = grid_entry(x, y);
+    if (e == NONE) return 0;
+    if (!(W.cells_idx[e].flags & OSK_CELLF_HAS_TERRAIN)) return 1;
+    if (!W.entry_slot[e]) return 0;
+    const CellSlot *s = &W.cells[W.entry_slot[e] - 1];
+    return s->terrain && osk_res_terrain_gpu(s->terrain);
+}
+
+/* The distant land's edges do not meet the real land's: its shape is simpler, and the sky showed through slits between
+ * them. So a covered cell with a neighbour that is not covered keeps its distant land too, a little deeper (the
+ * renderer's depth bias). Returns the cells of an L4 block without any such neighbour. */
+static u32 land_inner(u32 mask, s32 bx, s32 by) {
+    u32 in = 0;
+    for (u32 k = 0; k < 16; k++) {
+        if (!(mask >> k & 1u)) continue;
+        int all = 1;
+        for (s32 dy = -1; dy <= 1 && all; dy++)
+            for (s32 dx = -1; dx <= 1 && all; dx++) all = cell_land_drawn(bx + (s32)(k & 3u) + dx, by + (s32)(k >> 2) + dy);
+        if (all) in |= 1u << k;
+    }
+    return in;
+}
+
 /* Returns 0 = block visible, 1 = hidden (fully replaced), 2 = partly covered (objects, lod_cell_hide 1: *mask = the
  * covered cells, bit (y - by) * 4 + (x - bx), level 4 only). Uses W.lod_cov_box + precomputed W.lod_terr_count[lod_e]
  * so blocks outside the loaded-cell rect resolve in O(1) instead of scanning up to 32x32 grid entries per block. */
@@ -1329,6 +1379,7 @@ static u32 lod_block_cover(u32 lod_e, u32 level, s32 bx, s32 by, u32 kind, u32 *
             }
         }
     if (kind == 0) {
+        if (level == 4) *mask = m;
         if (inside_grid && ncov == (u32)W.lod_terr_count[lod_e]) return 1u; /* terrain: fully replaced */
         /* Partially covered L4 terrain LOD block: cut out cells already drawn by full-detail terrain
          * (via lod_cell_mask or lodmsn_cut_v/f) -> eliminates terrain-to-LOD overlap & Z-fighting seams! */
@@ -1458,6 +1509,12 @@ static void lod_emit_kind(u32 level, s32 bx, s32 by, f32 dist_cells, u32 kind_ma
         if (e == NONE) continue;
         u32 mask;
         u32 cov = lod_block_cover(e, level, bx, by, kind, &mask);
+        u32 land = mask;
+        const u8 all = cov == 1;
+        if (kind == 0 && level == 4 && mask && W.cfg.lod_cell_hide == 1) {
+            land = land_inner(mask, bx, by);
+            if (cov == 1 && land != mask) cov = 2;
+        }
         if (cov == 1) {
             W.stats.lod_hidden++;
             continue;
@@ -1474,6 +1531,8 @@ static void lod_emit_kind(u32 level, s32 bx, s32 by, f32 dist_cells, u32 kind_ma
             la->cut.origin[1] = (f32)by * OSK_CELL_SIZE;
             la->cut.inv_cell = 1.0f / OSK_CELL_SIZE;
             la->cut.cells = 4.0f;
+            la->cut_land = (u16)land;
+            la->cut_all = all;
             for (u32 r = 0; r < 4; r++) la->cut.rows[r] = (f32)((mask >> (r * 4u)) & 0xFu);
         }
     }
@@ -1790,7 +1849,7 @@ void osk_world_lod_grid_origin(f32 out_origin[2], f32 *out_drop_amount, f32 *out
 
 f32 osk_world_fade_range_limit(f32 radius, int category) {
     if (!W.initialized || W.mode != MODE_EXTERIOR || W.cfg.fade_range <= 0.0f) return 0.0f;
-    const f32 grid = 2048.0f * (f32)(2u * W.cfg.detail_radius);
+    const f32 grid = OSK_FADE_GRID;
     f32 mult = category == OSK_WORLD_FADE_ITEM ? W.cfg.fade_range_mult_items
              : category == OSK_WORLD_FADE_ACTOR ? W.cfg.fade_range_mult_actors : 5.0f;
     if (mult <= 0.0f) mult = 5.0f;
@@ -2596,9 +2655,11 @@ static int emit_mesh_ready(OskDrawList *out, OskResMesh m, OskGpuMesh g, const O
     const OskMeshBillboard *bb = NULL;
     for (u32 i = 0; i < n; i++) {
         if (subs[i].scabbard) continue; /* (TESV.exe 0x4739e0: a loose weapon has none) */
-        /* Beyond 22 cells (~1.3 km), distant L32 .btr water planes are fog-dissolved / sub-pixel: skip the extra
-         * translucent water draw while keeping oceans/lakes within 22 cells (Sea of Ghosts, Lake Honrich) intact. */
-        if (lod >= 32u && subs[i].pass == OSK_PASS_WATER && dist > 22.0f * OSK_CELL_SIZE) continue;
+        /* The distant land has no ground under its water: without it one looks through a hole at the sky. Only what
+         * the fog hides completely is left out (a block's corner is 23 cells from its middle), and nothing on the map. */
+        if (lod >= 32u && subs[i].pass == OSK_PASS_WATER && v && !v->world_map &&
+            v->fog_max >= 1.0f && dist > v->fog_far + 23.0f * OSK_CELL_SIZE)
+            continue;
         const f32 *wi = world;
         if (subs[i].billboard && v) { /* issue #4: flame cards, glows and haze planes turn to the camera */
             if (!bb) bb = osk_res_mesh_billboards(m, &nbb);
@@ -2612,7 +2673,7 @@ static int emit_mesh_ready(OskDrawList *out, OskResMesh m, OskGpuMesh g, const O
         if (subs[i].idle && idle_motion_on()) { /* wheels turn, flags sway */
             f32 *iw = (f32 *)osk_frame_alloc(12 * sizeof(f32), 16);
             if (iw) {
-                osk_idle_world(iw, wi, subs[i].idle, W.lod_sim_time);
+                osk_idle_world(iw, wi, subs[i].idle, subs[i].idle >= OSK_IDLE_CART_FRONT ? W.cart_way : W.lod_sim_time);
                 wi = iw;
             }
         }
@@ -3037,6 +3098,10 @@ static struct {
 } PV = {.gen = 1};
 
 void osk_world_set_pvs(int enabled) { PV.off = !enabled; }
+#ifdef OSK_CTR
+static u32 pvs_views164, pvs_covered164, pvs_tested164, pvs_hidden164;
+static u32 pvs_groups164, pvs_skipped164;
+#endif
 
 static void pvs_done(void *user, OskStreamId id, OskResult r, void *dst, u32 size) {
     (void)user;
@@ -3136,9 +3201,28 @@ static u32 pvs_cell_bit(CellSlot *s) {
     for (u32 i = 0; i < PV.h->cell_count; i++) {
         const OskPvsCell *c = &PV.cells[i];
         if (c->grid_x != s->gx || c->grid_y != s->gy) continue;
-        if (c->ref_count == s->ref_total && (u64)c->first_bit + c->ref_count <= PV.h->bit_count &&
-            osk_pvs_refs_hash(s->refs, s->ref_total) == c->hash)
-            s->pvs_bit = c->first_bit;
+        u32 hash;
+#ifdef OSK_CTR
+        if (s->pvs_placeholders164 > 0) {
+            hash = s->pvs_source_hash164;
+            OSK_LOGI("CTR164 PVS cell (%d,%d) placeholders %d", s->gx, s->gy, s->pvs_placeholders164);
+        } else
+#endif
+            hash = osk_pvs_refs_hash(s->refs, s->ref_total);
+        int valid = c->ref_count == s->ref_total && (u64)c->first_bit + c->ref_count <= PV.h->bit_count &&
+                    hash == c->hash;
+#ifdef OSK_CTR
+        /* Appended meshes and empty rolls (0xffff) must never be culled.
+         * Reject earlier tables which treated a proxy as fixed geometry. */
+        if (valid && s->pvs_placeholders164) {
+            for (u32 j = 0; j < s->ref_total; j++)
+                if (s->refs[j].mesh_index >= s->pvs_mesh_count164 && PV.remap[c->first_bit + j] != 0xffffu) {
+                    valid = 0;
+                    break;
+                }
+        }
+#endif
+        if (valid) s->pvs_bit = c->first_bit;
         else OSK_LOGW("world: visibility table is older than cell (%d,%d)", s->gx, s->gy);
         break;
     }
@@ -3148,6 +3232,9 @@ static inline int pvs_hidden(u32 obj) {
     const u32 b = PV.remap[obj];
     return b != 0xFFFFu && !((PV.bits[b >> 3] >> (b & 7u)) & 1u);
 }
+#ifdef OSK_CTR
+#include "pvs_batch164.h"
+#endif
 
 /* ---------------- T-NEON2 (Plan #8): NEON software triangle + terrain occlusion ---------------- */
 void osk_world_set_occ_neon(int enabled) { WO.neon_on = enabled != 0; }
@@ -3742,10 +3829,25 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
     oa_begin(v); /* T-CORE3 */
     u32 ncand = 0;
     PV.bits = v->local_map ? NULL : pvs_select(v->cam_pos);
+#ifdef OSK_CTR
+    if (PV.h && !v->local_map) {
+        pvs_views164++;
+        pvs_covered164 += PV.bits != NULL;
+        if (pvs_views164 % 100 == 0)
+            OSK_LOGI("CTR164 PVS views %u covered %u tested %u hidden %u groups %u skipped %u",
+                     pvs_views164, pvs_covered164, pvs_tested164, pvs_hidden164, pvs_groups164, pvs_skipped164);
+    }
+#endif
 
     osk_frustum_from_matrix(&W.frustum, v->view_proj);
     f32 fov = v->fov_y > 0.01f ? v->fov_y : 1.134f;
     W.proj_scale = W.cfg.viewport_height / (2.0f * tanf(fov * 0.5f));
+#ifdef OSK_CTR
+    /* Resource priorities use the shared 544-line reference viewport.
+       Test the decor threshold in the actual 240-line projection. */
+    const f32 decor_scale126 = decor126 && W.mode == MODE_EXTERIOR && !v->local_map && W.cfg.viewport_height > 0.f
+        ? W.proj_scale * (240.f / W.cfg.viewport_height) : 0.f;
+#endif
     f32 kpx = W.cfg.min_screen_px / W.proj_scale;
     OskCullParams cp;
     cp.frustum = &W.frustum;
@@ -3780,7 +3882,7 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
     f32 fr_k_item = W.cfg.fade_range * W.cfg.fade_range_mult *
                     (W.cfg.fade_range_mult_items > 0.0f ? W.cfg.fade_range_mult_items / 5.0f : 1.0f) * ctx_i * inv_cam_c;
     f32 fr_hyst = W.cfg.range_hyst; /* 0 (default): Skyrim's 0.3 / 0.7 fade score band (osk_fade_range) */
-    f32 fr_grid = 2048.0f * (f32)(2u * W.cfg.detail_radius); /* 2048 (N - 1), N = 2 * detail_radius + 1 */
+    const f32 fr_grid = OSK_FADE_GRID;
     st->rooms_total = rooms_on ? W.room_count : 0;
     st->rooms_visible = 0;
     st->refs_culled_room = 0;
@@ -3857,6 +3959,7 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
                 }
                 /* O1 static batches: draw resident batches; a batch that is not drawable yet (loading) hides its
                  * refs like any loading mesh, a failed one falls back to its refs. */
+                const u32 pv_bit = PV.bits ? pvs_cell_bit(s) : NONE;
                 u32 any_fallback = 0;
                 for (u32 b = 0; b < s->nbatch; b++) {
                     const OskCellBatch *cb = &s->batches[b];
@@ -3885,6 +3988,16 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
                         st->refs_pending++;
                         continue;
                     }
+#ifdef OSK_CTR
+                    /* Keep residency/LOD selection independent of visibility. */
+                    if (pv_bit != NONE && !W.cfg.occlusion_measure && !cb->lod_key) {
+                        pvs_groups164++;
+                        if (pvs_batch_hidden164(s, cb, pv_bit)) {
+                            pvs_skipped164++;
+                            continue;
+                        }
+                    }
+#endif
                     st->batches_visible++;
                     st->batch_lod += m == lod;
                     u32 before = out->count;
@@ -3918,7 +4031,6 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
                     W.room_cursor = i;
                 }
 #endif
-                const u32 pv_bit = PV.bits ? pvs_cell_bit(s) : NONE;
                 const u8 *cat = fr_on ? we_cand(ci + 1) : NULL; /* 2 = pickable item (fLODFadeOutMultItems) */
                 const void *sv_cell = W.mode == MODE_EXTERIOR ? w_sunverts_cell(s->gx, s->gy) : NULL;
                 const u64 *sv_mkeys = sv_cell && s->payload
@@ -3953,6 +4065,13 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
                         const f32 edge = s->sr[i] + 640.f;
                         const int structure = W.mode == MODE_INTERIOR && !v->local_map && s->sr[i] >= 160.f &&
                                               dx*dx+dy*dy+dz*dz <= edge*edge;
+                        if (decor_scale126 > 0.f && !ref->flags && s->payload && s->sr[i] > 0.f && s->sr[i] <= 96.f) {
+                            const f32 depth = -(dx*v->view[8] + dy*v->view[9] + dz*v->view[10]);
+                            if (depth > 1024.f && s->sr[i]*decor_scale126 < 2.f*(depth-s->sr[i])) {
+                                const u64 *keys = (const u64 *)(s->payload + ((const OskCellHeader *)s->payload)->mesh_offset);
+                                if (small_rock126(keys[s->ref_mesh[i]])) { rocks126++; continue; }
+                            }
+                        }
 #endif
                         if (rooms_on && s->ref_room && s->ref_room[i] &&
                             !room_mask_visible_sphere(s->ref_room[i], s->sx[i], s->sy[i], s->sz[i], s->sr[i] + 16.0f)) {
@@ -3974,7 +4093,7 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
                         f32 lt_enter = 0.f;
                         int lt_out = 0;
                         if (fr_on) { /* T-FADERANGE: Skyrim's per-object fade range (dither cross-fade) */
-                            /* Visible-When-Distant / Is-Full-LOD refs bypass the 10 r cap (00472d50 param_3) */
+                            /* Visible-When-Distant / Is-Full-LOD refs never go out of range (osk_fade_range) */
                             const OskFadeRange frg = osk_fade_range(
                                 s->sr[i], fr_grid, (ref->flags & OSK_REFF_VISIBLE_DISTANT) != 0,
                                 cat && cat[src_i] == 2u ? fr_k_item : fr_k, fr_hyst);
@@ -4010,6 +4129,10 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
                             }
                         }
                         const int pv_hid = pv_bit != NONE && pvs_hidden(pv_bit + src_i);
+#ifdef OSK_CTR
+                        pvs_tested164 += pv_bit != NONE;
+                        pvs_hidden164 += pv_hid;
+#endif
                         f32 rprio = osk_res_priority(dist, s->sr[i], W.proj_scale, 1.0f);
 #ifdef OSK_CTR
                         if (structure) rprio *= 2.f;
@@ -4052,6 +4175,7 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
                         const u8 *tint = (s->ref_emit && s->ref_emit[i] != 0xFFFFu)
                             ? osk_world_emit_curve_color(s->ref_emit[i])
                             : (s->has_emit && !s->ref_emit ? osk_world_emit_lookup(ref->form_id) : NULL);
+                        if (tint && !tint[3]) continue; /* a cloud bank: this weather has none of it, or clouds_emit draws it */
                         const u32 look = s->ref_look ? s->ref_look[i] : 0;
                         const u32 sv = sv_mkeys && dist < OSK_CELL_SIZE * 2.f
                             ? w_sunverts_find_in(sv_cell, ref->form_id, sv_mkeys[mi]) : 0;
@@ -4107,6 +4231,7 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
     dw_emit(v, out);
     ph_emit(v, out);
     pr_emit(v, out);
+    clouds_emit(v, out);
     /* distant LOD */
     horiz_build(cp.cam);
     for (u32 i = 0; i < W.lod_active_count && !v->local_map; i++) {
@@ -4165,11 +4290,16 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
         }
         st->lod_waiting += !osk_res_mesh_gpu(la->mesh) && osk_res_state(la->mesh) != OSK_RES_FAILED;
         u32 before = out->count;
+        osk_res_touch(la->mesh, osk_res_priority(dist, (f32)le->level * OSK_CELL_SIZE * 0.7f, W.proj_scale, dist > 16.0f * OSK_CELL_SIZE ? 0.25f : 0.5f));
         emit_mesh(out, la->mesh, la->world, dist, v, (u8)le->level, NULL, 0, 0, 0);
         if (la->cut_on) {
             OskLodCut *cut = NULL;
             /* v1.9: new paks keep the normal pass and expand the covered mask into index runs at submit. */
             const int ranges = W.cfg.lod_cell_hide == 1 && osk_res_mesh_has_lod_cells(la->mesh);
+            if (la->cut_all && !ranges) { /* old data: the renderer cannot leave its cells out by themselves */
+                out->count = before;
+                continue;
+            }
             u32 mask = 0;
             if (ranges) for (u32 r = 0; r < 4; r++) mask |= (u32)la->cut.rows[r] << (4u * r);
             /* T-LODHOLE: a partly covered object block: the renderer discards its fragments over the covered cells. The
@@ -4178,7 +4308,7 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
             for (u32 j = before; j < out->count; j++) {
                 OskDrawItem *it = &out->items[j];
                 if (ranges) {
-                    it->lod_cell_mask = (u16)mask;
+                    it->lod_cell_mask = le->kind == 0 && it->pass != OSK_PASS_WATER ? la->cut_land : (u16)mask;
                     continue; /* normal pass + program; renderer expands after selecting the mesh LOD level */
                 }
                 st->lod_cut_draws++;
@@ -4256,6 +4386,7 @@ void osk_world_close(void) {
     if (!W.initialized) return;
     osk_render_sync();
     w_sunverts_close();
+    w_clouds_close();
     wm_clear(); /* T-INTROVIS */
     dw_clear();
     ph_clear();
@@ -4728,6 +4859,18 @@ void osk_world_default_config(OskWorldConfig *c) {
     c->occlusion_height = 72;
 }
 
+void osk_world_set_reach(const OskWorldConfig *c) {
+    W.cfg.detail_radius = c->detail_radius, W.cfg.terrain_radius = c->terrain_radius;
+    if (W.cfg.terrain_radius < W.cfg.detail_radius) W.cfg.terrain_radius = W.cfg.detail_radius;
+    W.cfg.preload_halo = c->preload_halo;
+    memcpy(W.cfg.lod_switch_cells, c->lod_switch_cells, sizeof W.cfg.lod_switch_cells);
+    W.cfg.lod_radius_cells = c->lod_radius_cells, W.cfg.lod_obj_radius_cells = c->lod_obj_radius_cells;
+    W.cfg.tree_lod_cells = c->tree_lod_cells, W.cfg.tree_far_cells = c->tree_far_cells;
+    W.cfg.fade_range_mult = c->fade_range_mult, W.cfg.fade_range_mult_items = c->fade_range_mult_items;
+    W.cfg.min_screen_px = c->min_screen_px;
+    wl_set_reach(c);
+}
+
 OskResult osk_world_init(const OskWorldConfig *cfg) {
     if (W.initialized) return OSK_ERR_BUSY;
     memset(&W, 0, sizeof W);
@@ -5121,6 +5264,7 @@ static struct {
         u32 dead_frame; /* W.frame it was dropped at */
         u64 key;
         OskResMesh mesh;
+        double way;     /* driven so far, forwards (units) */
         f32 scale, center[3], radius; /* placement scale, sphere centre in the ref's local frame (unscaled), radius */
         f32 world[2][12];             /* this and the last build's matrix (the draw items point here) */
     } e[WM_MAX];
@@ -5225,6 +5369,9 @@ void osk_world_set_moved_refs(const OskWorldMovedRef *refs, u32 count) {
                 WM.n++;
             }
             WM.e[i].form = refs[k].form_id;
+        } else {
+            const f32 fwd = (refs[k].pos[0] - WM.e[i].pos[0]) * sinf(refs[k].rot[2]) + (refs[k].pos[1] - WM.e[i].pos[1]) * cosf(refs[k].rot[2]);
+            if (fabsf(fwd) < 100.f) WM.e[i].way += fwd; /* (further in a frame: it was put there) */
         }
         memcpy(WM.e[i].pos, refs[k].pos, sizeof WM.e[i].pos);
         memcpy(WM.e[i].rot, refs[k].rot, sizeof WM.e[i].rot);
@@ -5246,7 +5393,9 @@ static void wm_emit(const OskFrameView *v, OskDrawList *out) {
         f32 dist = sqrtf(dx * dx + dy * dy + dz * dz);
         osk_res_touch(WM.e[i].mesh, osk_res_priority(dist, WM.e[i].radius, W.proj_scale, 1.0f));
         const u32 first = out->count;
+        W.cart_way = WM.e[i].way / (WM.e[i].scale > 0.f ? WM.e[i].scale : 1.f);
         emit_mesh(out, WM.e[i].mesh, m, dist, v, 0, NULL, WM.e[i].snow, 0, 0);
+        W.cart_way = 0.;
         if (W.sun_probe && W.mode == MODE_EXTERIOR) {
             for (int a = 0; a < 3; a++) c[a] += v->sun_dir[a] * (WM.e[i].radius < 60.f ? WM.e[i].radius : 60.f); /* out of itself */
             const u8 shade = W.sun_probe(WM.e[i].form, c);
@@ -5437,6 +5586,24 @@ static void pr_emit(const OskFrameView *v, OskDrawList *out) {
         emit_mesh(out, d[i].mesh, d[i].world, dist, v, 0, glow, d[i].look, 0, 0);
     }
 }
+
+static void clouds_emit(const OskFrameView *v, OskDrawList *out) {
+#ifdef OSK_CTR
+    /* Temporarily skip the 1.3.0 mountain banks on 3DS. Keep weather
+       selection and the independent sky layers intact. */
+    (void)v;
+    (void)out;
+#else
+    static WCloudDraw d[512];
+    if (W.mode != MODE_EXTERIOR || v->world_map || v->local_map) return;
+    const u32 n = w_clouds_draws(W.world_form, v->cam_pos, v->z_far, &W.frustum, d, 512u);
+    for (u32 i = 0; i < n; i++) {
+        osk_res_touch(d[i].mesh, osk_res_priority(d[i].dist, d[i].radius, W.proj_scale, 1.0f));
+        W.stats.draws_cloud += (u32)emit_mesh(out, d[i].mesh, d[i].world, d[i].dist, v, 0, d[i].tint, 0, 0, 0);
+    }
+#endif
+}
+
 int w_ref_find(u32 form, u32 *cell_id, u32 *ref_index) {
     if (!W.initialized || W.mode == MODE_CLOSED) return 0;
     for (int pass = 0; pass < 2; pass++) /* they are sorted by form id; a table that is not is looked through */

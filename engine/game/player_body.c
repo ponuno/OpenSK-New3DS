@@ -29,7 +29,7 @@
 #include "world/cull.h"
 
 #define BMAX_BONES 128
-#define BMAX_MESH 16 /* T-CHARGEN: armour + race skin + up to 9 head parts */
+#define BMAX_MESH 24 /* T-CHARGEN: armour + race skin + up to 9 head parts */
 
 enum {
     CL_IDLE = 0, CL_IDLE_ARMED, CL_WALK, CL_WALK_ARMED, CL_RUN, CL_RUN_ARMED, CL_SPRINT, CL_JUMP, CL_FALL, CL_LAND,
@@ -728,7 +728,7 @@ static int rig_load(BRig *r, const char *skeleton, const char *const clips[][3])
 
 /* T-CHARGEN: meshes built on the CPU (osk_res_mesh_from_memory, synthetic key) read their skin palette from the
  * original pak entry they were made from. */
-#define BMAX_ALIAS 32
+#define BMAX_ALIAS 64
 static struct { u64 key, src; } g_alias[BMAX_ALIAS];
 
 void osk_body_alias_mesh(u64 key, u64 src_key) {
@@ -2108,6 +2108,7 @@ static void clip_step(const OskBodyFrame *f, f32 dt) {
 
 static void mat34_mul(const f32 *a, const f32 *b, f32 *o);
 static void heading_world(f32 *w, f32 heading, const f32 pos[3]);
+static void mat34_point(const f32 *m, const f32 p[3], f32 o[3]);
 #include "game/body_ride.inc.h"
 
 static void xc_into(const BRig *r, int x, f32 t, OskAnimPose *out) {
@@ -2710,6 +2711,7 @@ void osk_body_update(const OskBodyFrame *f, f32 dt) {
         f32 clip_v = ws + (rs - ws) * B.run_w;
         if (aside) cycle = len[0] + (len[1] - len[0]) * B.run_w;
         if (B.sprint_w > 0.f) clip_v += (500.f - clip_v) * B.sprint_w;
+        if (f->scale > 0.f) clip_v *= f->scale; /* (longer legs) */
         f32 rate = clip_v > 1.f && sp > 1.f ? sp / clip_v : 1.f;
         if (rate > 1.25f) rate = 1.25f;
         if (rate < 0.35f) rate = 0.35f;
@@ -2745,6 +2747,8 @@ void osk_body_update(const OskBodyFrame *f, f32 dt) {
     const int r3_drawn = !f->hidden && !f->first_person;
     if (B.r3.ok) {
         heading_world(B.r3.world, f->heading, f->pos);
+        if (f->scale > 0.f)
+            for (int i = 0; i < 12; i++) if (i % 4 != 3) B.r3.world[i] *= f->scale;
         B.blade_ok = 0;
         if (r3_drawn || need_blade || !B.r3.model_valid) {
             rig_pose(&B.r3, f, armed, dt);
