@@ -36,20 +36,26 @@ static bool classify(const std::string &path,u32 type,Kind &kind) {
     return true;
 }
 struct Vertex { float x,y,z,u,v,light; };
-enum { VIEWS=HZ_VIEWS*HZ_VIEWS, SOURCE=48 };
+enum { VIEWS=HZ_VIEWS*HZ_VIEWS, SOURCE=48, SS=4 };
+// Sums of sixteen RGBA4 samples. Keep fractional coverage until the final
+// tile size is known. Only one 192x192 view is live at a time.
+struct Samples { u8 r,g,b,n; };
+struct ModelViews {
+    Pixels layout=Pixels(VIEWS*SOURCE*SOURCE);
+    std::vector<Samples> samples=std::vector<Samples>(VIEWS*SOURCE*SOURCE);
+};
 
 // Inverse of the runtime's rotated L1 diamond. Positive Z covers the
 // upper hemisphere; the perimeter stores the horizontal views.
 static void render(const NifFile &nif,const std::map<std::string,Texture> &maps,
-                   const float center[3],float radius,u16 *image,int ix,int iy) {
+                   const float center[3],float radius,u16 *image,int ix,int iy,int scale) {
     float u=2.f*ix/(HZ_VIEWS-1)-1, v=2.f*iy/(HZ_VIEWS-1)-1;
     float x=(u-v)*.5f,y=(u+v)*.5f,z=1-std::abs(x)-std::abs(y);
     float len=std::sqrt(x*x+y*y+z*z);
     x/=len; y/=len; z/=len;
     float h=std::sqrt(x*x+y*y),rx=h ? -y/h:1,ry=h ? x/h:0;
-    int tile=SOURCE;
-    float depth[64*64];
-    std::fill_n(depth,tile*tile,-1e10f);
+    int tile=SOURCE*scale;
+    std::vector<float> depth(tile*tile,-1e10f);
     for (auto &g:nif.geoms) {
         auto it=maps.find(norm_texture_path(g.mat.textures[0]));
         if (it==maps.end() || g.editor_marker || g.mat.kind==NifMaterial::EFFECT) continue;
@@ -57,7 +63,7 @@ static void render(const NifFile &nif,const std::map<std::string,Texture> &maps,
         std::vector<Vertex> points(g.pos.size()/3);
         for (size_t j=0;j<points.size();++j) {
             float a=g.pos[3*j]-center[0], b=g.pos[3*j+1]-center[1], c=g.pos[3*j+2]-center[2];
-            float s=(tile*.5f-1)/radius;
+            float s=(tile*.5f-scale)/radius;
             Vertex &p=points[j];
             p.x=tile*.5f+s*(rx*a+ry*b);
             p.y=tile*.5f-s*(z*(rx*b-ry*a)+h*c);
@@ -96,6 +102,63 @@ static void render(const NifFile &nif,const std::map<std::string,Texture> &maps,
                 prev=d;
             }
         }
+    }
+}
+
+static void resolve_view(const Pixels &hi,Samples *out) {
+    static_assert(SS*SS*15<=255);
+    for (int y=0;y<SOURCE*SS;y++) for (int x=0;x<SOURCE*SS;x++) {
+        u16 p=hi[y*SOURCE*SS+x];
+        if (!p) continue;
+        auto &s=out[(y/SS)*SOURCE+x/SS];
+        s.r+=p>>12; s.g+=(p>>8)&15; s.b+=(p>>4)&15; ++s.n;
+    }
+}
+
+// Keep the legacy packing and screen-space bounds. Only replace pixels
+// inside each crop, preserving the original page I/O and GPU work.
+static void refine_view(Pixels &dst,const Samples *src,int tile,HzCrop c) {
+    Pixels work(tile*tile);
+    bool visible=false;
+    const int side=SOURCE-2, span=tile-2;
+    for (int y=c.top+1;y<c.top+c.h-1;y++) for (int x=c.left+1;x<c.left+c.w-1;x++) {
+        int x0=(x-1)*side,y0=(y-1)*side,r=0,g=0,b=0,n=0;
+        for (int j=y0/span;j*span<y0+side;j++) for (int i=x0/span;i*span<x0+side;i++) {
+            int w=std::min((i+1)*span,x0+side)-std::max(i*span,x0);
+            int h=std::min((j+1)*span,y0+side)-std::max(j*span,y0);
+            auto s=src[(j+1)*SOURCE+i+1];
+            r+=w*h*s.r; g+=w*h*s.g; b+=w*h*s.b; n+=w*h*s.n;
+        }
+        if (!n) continue;
+        int total=SS*SS*side*side;
+        int alpha=std::min(15,(22*n+total/2)/total);
+        // Retain narrow branches that already passed the PICA cutout.
+        if ((dst[y*tile+x]&15)>=6 && alpha<6) alpha=6;
+        visible|=alpha>=6;
+        work[y*tile+x]=((r+n/2)/n<<12)|((g+n/2)/n<<8)|((b+n/2)/n<<4)|alpha;
+    }
+    if (!visible) return;
+    // Extend edge colour into transparent pixels for bilinear filtering.
+    // Limit local contrast correction to one RGBA4 step per channel.
+    for (int y=c.top;y<c.top+c.h;y++) for (int x=c.left;x<c.left+c.w;x++) {
+        int k=y*tile+x;
+        u16 p=work[k];
+        int sum[3]={},weight=0;
+        for (int j=std::max(0,y-1);j<=std::min(tile-1,y+1);j++)
+        for (int i=std::max(0,x-1);i<=std::min(tile-1,x+1);i++) {
+            u16 q=work[j*tile+i];
+            int a=q&15;
+            weight+=a;
+            for (int t=0;t<3;t++) sum[t]+=a*((q>>(4+4*t))&15);
+        }
+        u16 result=p&15;
+        if (weight) for (int t=0;t<3;t++) {
+            int shift=4+4*t, value=(p>>shift)&15;
+            int mean=(sum[t]+weight/2)/weight;
+            int v=(p&15)?value+std::clamp((value-mean)/2,-1,1):mean;
+            result|=std::clamp(v,0,15)<<shift;
+        }
+        dst[k]=result;
     }
 }
 
@@ -141,7 +204,7 @@ static bool fill_gaps(std::vector<HzCrop> &crops,const std::vector<Pixels> &view
     return true;
 }
 
-static bool pack_page(const std::vector<Pixels> &images,const std::vector<u32> &ids,
+static bool pack_page(const std::vector<ModelViews> &images,const std::vector<u32> &ids,
                       HzPage &page,std::ofstream &out) {
     std::vector<HzCrop> crops(ids.size()*VIEWS);
     std::vector<Pixels> views(crops.size());
@@ -149,7 +212,7 @@ static bool pack_page(const std::vector<Pixels> &images,const std::vector<u32> &
     for (int tile:{48,40,32,28,24,20,16,12,8}) {
         order.clear();
         for (size_t k=0;k<crops.size();++k) {
-            auto src=images[ids[k/VIEWS]].data()+k%VIEWS*SOURCE*SOURCE;
+            auto src=images[ids[k/VIEWS]].layout.data()+k%VIEWS*SOURCE*SOURCE;
             auto &v=views[k];
             v=scale_view(src,tile);
             int l=tile,t=tile,r=0,b=0;
@@ -172,6 +235,8 @@ static bool pack_page(const std::vector<Pixels> &images,const std::vector<u32> &
         Pixels atlas(HZ_ATLAS*page.rows);
         for (int k:order) {
             auto c=crops[k];
+            if (c.w>2 && c.h>2)
+                refine_view(views[k],images[ids[k/VIEWS]].samples.data()+k%VIEWS*SOURCE*SOURCE,tile,c);
             for (int j=0;j<c.h;++j) for (int i=0;i<c.w;++i)
                 atlas[river::swizzle(c.x+i,c.y+j,HZ_ATLAS)]=views[k][(c.top+j)*tile+c.left+i];
         }
@@ -248,7 +313,8 @@ static int build(const LoadOrder &db,const BsaArchive &meshes,const BsaArchive &
         auto &m=models[it->second];
         m.refs.push_back(p);
     }
-    std::vector<Pixels> images;
+    std::vector<ModelViews> images;
+    Pixels supersampled(SOURCE*SS*SOURCE*SS);
     int count=0,trees=0;
     std::vector<HzRef> refs;
     for (auto &[path,m]:models) {
@@ -294,10 +360,15 @@ static int build(const LoadOrder &db,const BsaArchive &meshes,const BsaArchive &
         default: if (height<40 || radius<55) continue; break;
         }
         for (auto &[name,t]:maps) t=convert(textures,name,128);
-        Pixels image(VIEWS*SOURCE*SOURCE);
-        for (int j=0;j<HZ_VIEWS;++j) for (int i=0;i<HZ_VIEWS;++i)
-            render(nif,maps,center,radius,image.data()+(j*HZ_VIEWS+i)*SOURCE*SOURCE,i,j);
-        if (std::none_of(image.begin(),image.end(),[](u16 p){return p!=0;})) continue;
+        ModelViews image;
+        for (int j=0;j<HZ_VIEWS;++j) for (int i=0;i<HZ_VIEWS;++i) {
+            int start=(j*HZ_VIEWS+i)*SOURCE*SOURCE;
+            render(nif,maps,center,radius,image.layout.data()+start,i,j,1);
+            std::fill(supersampled.begin(),supersampled.end(),0);
+            render(nif,maps,center,radius,supersampled.data(),i,j,SS);
+            resolve_view(supersampled,image.samples.data()+start);
+        }
+        if (std::none_of(image.layout.begin(),image.layout.end(),[](u16 p){return p!=0;})) continue;
         images.push_back(std::move(image));
         for (auto &p:m.refs) {
             float matrix[12],o[3];

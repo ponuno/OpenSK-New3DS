@@ -55,7 +55,15 @@ static Exterior *fx;
 #include "sky_ctr.h"
 static void horizon_free(void) { horizon_free_test37(); sky_ctr_shutdown(); }
 static bool backdrop(C3D_Tex *tex,const char *name,int w,int h) {
-    FILE *fp=open_data_file(name,"rb");
+    FILE *fp=NULL;
+    if (tex==&clouds) {
+        fp=open_data_file("sky184.bin","rb");
+        char magic[4];
+        packed184=fp && !fseek(fp,0,SEEK_END) && ftell(fp)==4+2*w*h &&
+                  !fseek(fp,0,SEEK_SET) && fread(magic,1,4,fp)==4 && !memcmp(magic,"SKY4",4);
+        if (fp && !packed184) { fclose(fp); fp=NULL; }
+    }
+    if (!fp) fp=open_data_file(name,"rb");
     if (!fp) return false;
     bool mip=tex==&water_tex && use_mips;
     bool ok=(mip?C3D_TexInitMipmap(tex,w,h,GPU_RGB565):C3D_TexInit(tex,w,h,GPU_RGB565)) &&
@@ -90,6 +98,7 @@ static bool exterior_init(void) {
         !backdrop(&water_tex,"water25.bin",128,128)) return false;
     C3D_TexSetWrap(&hz_colour,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
     C3D_TexSetWrap(&clouds,GPU_REPEAT,GPU_CLAMP_TO_EDGE);
+    if (packed184) init_views184();
     FogLut_Exp(&haze,.000112f,2.f,12.f,7800.f);
     C3D_FogLutBind(&haze);
     C3D_FogColor(0xe3cbae);
@@ -108,7 +117,9 @@ static void exterior_draw(const OskAppFrame *f,const C3D_Mtx *view,const C3D_Mtx
     Camera cam={FVec3_New(p[0],p[1],p[2]),*view,f->view.fov_y,mvp};
     sky_ctr_draw(f,mvp);
     if (!pipeline161) join149();
-    const float *fog=f->view.fog_color;
+    float fog[3];
+    memcpy(fog,f->view.fog_color,sizeof fog);
+    atmosphere185(&f->view,fog);
     ctr_horizon_fog=f->view.env_valid ? sky_ctr_rgba(fog[0],fog[1],fog[2],1.f) : 0xffe3cbae;
     C3D_FogColor(ctr_horizon_fog&0xffffff);
     pack.origin_cx=(int)floorf(p[0]/4096)-RW_CELLS_X/2;

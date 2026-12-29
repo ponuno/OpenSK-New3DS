@@ -24,6 +24,43 @@ static float sky_ctr_w[5][3];
 static unsigned sky_ctr_star_layers;
 static unsigned sky_ctr_stars_drawn;
 
+/* Non-owning views into the original 1 MiB backdrop allocation. The last
+ * 64 KiB hold the reduced panorama for frames without weather data. */
+static C3D_Tex weather184[9],panorama184;
+static u64 keys184[9];
+static bool packed184;
+static void init_views184(void) {
+    static const char *const names[]={"lower01","lower02","lower03","upper01","upper02","upper04","01","horizon01","lower04"};
+    u8 *p=clouds.data;
+    for (int i=0;i<9;i++) {
+        char path[64];
+        snprintf(path,sizeof path,"textures/sky/skyrimclouds%s.dds",names[i]);
+        keys184[i]=osk_path_key(path);
+        C3D_Tex *t=weather184+i;
+        *t=clouds;
+        t->fmt=GPU_RGBA4;
+        t->width=i==7?128:256;
+        t->height=i==8?64:t->width;
+        t->data=p;
+        t->size=t->width*t->height*2;
+        C3D_TexSetWrap(t,GPU_REPEAT,GPU_REPEAT);
+        p+=t->size;
+    }
+    panorama184=clouds;
+    panorama184.width=256;
+    panorama184.height=128;
+    panorama184.size=65536;
+    panorama184.data=p;
+    OSK_LOGI("CTR184 weather textures 9 in 1024 KiB");
+}
+
+static C3D_Tex *cloud_map184(u64 key) {
+    if (packed184) for (int i=0;i<9;i++)
+        if (keys184[i]==key) return weather184+i;
+    int id=lookup_map(key);
+    return id?&maps[id].tex:NULL;
+}
+
 static void sky_ctr_init(void) {
     if (!sky_ctr) sky_ctr=linearMemAlign(sizeof *sky_ctr,128);
     if (!sky_ctr) OSK_LOGI("CTR91 sky helper unavailable");
@@ -43,6 +80,33 @@ static u32 sky_ctr_rgba(float r,float g,float b,float a) {
         v[i]=(u32)(t*255.f+.5f);
     }
     return (v[3]<<24)|(v[2]<<16)|(v[1]<<8)|v[0]; /* PICA TEV colour: AABBGGRR */
+}
+
+/* Apply a bounded fraction of the weather grade to the few constant colours
+ * available before rasterization. Keep dark scenes dark and grey skies grey. */
+static void atmosphere185(const OskFrameView *v,float rgb[3]) {
+    if (!v->env_valid || v->under_water) return;
+    float y=.213f*rgb[0]+.715f*rgb[1]+.072f*rgb[2];
+    float out[3];
+    for (int i=0;i<3;i++) {
+        const float *g=v->grade[i];
+        float c=g[0]*rgb[0]+g[1]*rgb[1]+g[2]*rgb[2]+g[3];
+        float limit=.12f*y;
+        float delta=fmaxf(-limit,fminf(limit,.25f*(c-rgb[i])));
+        out[i]=fminf(1.f,fmaxf(0.f,rgb[i]+.32f*(rgb[i]-y)+delta));
+    }
+    memcpy(rgb,out,sizeof out);
+}
+
+/* Existing vertex scale uniform: only terrain and static meshes. */
+static void daylight185(const OskFrameView *v) {
+    const float *s=v->sun_color;
+    float y=.213f*s[0]+.715f*s[1]+.072f*s[2];
+    float day=fminf(1.f,fmaxf(0.f,4.f*(v->sun_disc_dir[2]+.12f)));
+    for (int i=0;i<3;i++) {
+        float hue=fmaxf(-.09f,fminf(.09f,.35f*(s[i]-y)/(.25f+y)));
+        tint185[i]=1.f+day*(.065f+hue);
+    }
 }
 
 /* Skyrim's dome vertex-colour weights (gfx_sky.c k_rings/k_horizon/k_upper)
@@ -101,7 +165,7 @@ static void sky_ctr_prepare_stars(void) {
 }
 
 typedef struct { int tex,slot; } SkyQuadRef;
-typedef struct { int tex; float color[3],alpha,scroll[2]; u64 key; } SkyCloudPick;
+typedef struct { C3D_Tex *tex; float color[3],alpha,scroll[2]; u64 key; } SkyCloudPick;
 
 static bool sky_ctr_add_quad(int slot,const float dir[3],float half_size,float keep,const float color[3],float alpha) {
     if (!sky_ctr || slot<0 || slot>=SKY_CTR_QUADS) return false;
@@ -138,7 +202,7 @@ static void sky_ctr_legacy(const OskAppFrame *f) {
         GSPGPU_FlushDataCache(fx->sky,SKY_N*sizeof(RwVertex));
         sky_ctr_dome_dirty=false;
     }
-    C3D_TexBind(0,&clouds);
+    C3D_TexBind(0,packed184?&panorama184:&clouds);
     buffers(fx->sky,fx->sky_uv);
     C3D_DrawElements(GPU_TRIANGLES,SKY_INDICES,C3D_UNSIGNED_SHORT,fx->dome);
     const float *s=f->view.sun_dir;
@@ -190,6 +254,7 @@ static void sky_ctr_draw(const OskAppFrame *f,const C3D_Mtx *mvp) {
                     f->view.sky_color[2][k]*sky_ctr_w[r][2]+scale;
             ring[r][k]=c<0.f?0.f:c>1.f?1.f:c;
         }
+        atmosphere185(&f->view,ring[r]);
     }
     for (int rr=0;rr<5;rr++) for (int i=0;i<33;i++) {
         RwVertex *v=fx->sky+rr*33+i;
@@ -309,7 +374,7 @@ static void sky_ctr_draw(const OskAppFrame *f,const C3D_Mtx *mvp) {
         u64 key=sky_map_key(d->texture);
         if (!key) continue;
         if (nc && cl[0].key==key) continue;
-        int id=lookup_map(key);
+        C3D_Tex *id=cloud_map184(key);
         if (!id) continue;
         cl[nc].tex=id; cl[nc].key=key;
         for (int k=0;k<3;k++) cl[nc].color[k]=d->color[k];
@@ -320,7 +385,7 @@ static void sky_ctr_draw(const OskAppFrame *f,const C3D_Mtx *mvp) {
         static const char *const fb[2]={"textures/sky/skyrimcloudslower01.dds","textures/sky/skyrimcloudshorizon01.dds"};
         for (int i=0;i<2;i++) {
             if (!(f->view.cloud_color[i][3]>0.02f)) continue;
-            int id=lookup_map(osk_path_key(fb[i]));
+            C3D_Tex *id=cloud_map184(osk_path_key(fb[i]));
             if (!id) continue;
             cl[nc].tex=id; cl[nc].key=osk_path_key(fb[i]);
             for (int k=0;k<3;k++) cl[nc].color[k]=f->view.cloud_color[i][k];
@@ -339,6 +404,7 @@ static void sky_ctr_draw(const OskAppFrame *f,const C3D_Mtx *mvp) {
     if (!sky_ctr_logged) {
         sky_ctr_logged=true;
         OSK_LOGI("CTR91 sky weather colors stars %u cloud layers %d sun %d",sky_ctr_star_layers,nc,nbefore);
+        for (int k=0;k<nc;k++) OSK_LOGI("CTR184 cloud %d %ux%u",k,cl[k].tex->width,cl[k].tex->height);
     }
 
     /* 2. Stars, moons and the sun (additive, before the clouds). */
@@ -375,10 +441,12 @@ static void sky_ctr_draw(const OskAppFrame *f,const C3D_Mtx *mvp) {
         C3D_TexEnvSrc(env,C3D_Both,GPU_TEXTURE0,GPU_CONSTANT,0);
         C3D_TexEnvFunc(env,C3D_Both,GPU_MODULATE);
         for (int k=0;k<nc;k++) {
-            C3D_TexEnvColor(env,sky_ctr_rgba(cl[k].color[0]+sky_scale,cl[k].color[1]+sky_scale,
-                                             cl[k].color[2]+sky_scale,cl[k].alpha));
+            float rgb[3];
+            for (int j=0;j<3;j++) rgb[j]=cl[k].color[j]+sky_scale;
+            atmosphere185(&f->view,rgb);
+            C3D_TexEnvColor(env,sky_ctr_rgba(rgb[0],rgb[1],rgb[2],cl[k].alpha));
             C3D_DirtyTexEnv(env);
-            C3D_TexBind(0,&maps[cl[k].tex].tex);
+            C3D_TexBind(0,cl[k].tex);
             buffers(fx->sky,&sky_ctr->cloud_uv[k][0][0]);
             C3D_DrawElements(GPU_TRIANGLES,SKY_INDICES,C3D_UNSIGNED_SHORT,fx->dome);
         }

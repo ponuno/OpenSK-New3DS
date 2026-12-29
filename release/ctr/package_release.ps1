@@ -1,9 +1,9 @@
 param(
-    [string]$Cia = 'build\ctr-180\OpenSK-Skyrim-New3DS.cia',
+    [string]$Cia = 'build\ctr-185\OpenSK-Skyrim-New3DS.cia',
     [string]$ConverterZip = 'build\OpenSK-3DS-Windows-x64.zip',
     [string]$Linux = 'build\OpenSK-3DS-Linux-x64.AppImage',
     [string]$Mac = 'build\OpenSK-3DS-macOS-arm64.zip',
-    [string]$OutDir = 'build\release-ctr-second',
+    [string]$OutDir = 'build\release-ctr-0.2',
     [string]$Status = 'release-candidate'
 )
 $ErrorActionPreference = 'Stop'
@@ -26,6 +26,9 @@ foreach ($offset in 0,8,12,16) {
     $ncch += ([int64][BitConverter]::ToUInt32($ciaBytes,$offset) + 63) -band -64
 }
 if ([Text.Encoding]::ASCII.GetString($ciaBytes,$ncch+256,4) -cne 'NCCH') { throw 'Missing CIA application content' }
+if ([BitConverter]::ToUInt64($ciaBytes,$ncch+0x118) -ne 0x0004000000f73800L) { throw 'Unexpected program ID' }
+$tmd = $ncch - (([int64][BitConverter]::ToUInt32($ciaBytes,16) + 63) -band -64)
+if (($ciaBytes[$tmd+0x1dc]*256 + $ciaBytes[$tmd+0x1dd]) -ne 1072) { throw 'Unexpected CIA version' }
 $exefs = $ncch + 512 * [BitConverter]::ToUInt32($ciaBytes,$ncch+0x1a0)
 $bannerHash = (Get-FileHash (Join-Path $root 'engine\app\ctr\home96\banner.bnr') -Algorithm SHA256).Hash
 $actualBanner = ''
@@ -77,6 +80,7 @@ $manifest = [ordered]@{
     base = 'OpenSK-Vita v1.3.0 (ef6051cd)'
     title_id = '0004000000f73800'
     version = '1.3.0'
+    port_version = '0.2'
     home_banner_sha256 = $bannerHash.ToLowerInvariant()
     status = $Status
     generated_utc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')

@@ -25,6 +25,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <cmath>
 
 namespace {
 // Little-endian writers: maps.bin is a data contract, not a host-memory dump.
@@ -47,10 +48,72 @@ bool is_white_fallback(const Texture &t) {
         if (p != 0xffff) return false;
     return true;
 }
+
+// Only opaque building materials, stone and road surfaces. The optional
+// second run writes candidates for maps110, never changes the maps58 source.
+bool surface187(const std::string &path) {
+    auto starts=[&](const char *s){return path.rfind(s,0)==0;};
+    auto has=[&](const char *s){return path.find(s)!=std::string::npos;};
+    if (!ends_with(path,".dds") || has("lod") || has("decal") || has("window") ||
+        has("banner") || has("cloth") || has("moss") || has("vine") || has("grass") ||
+        has("plant") || has("glow") || has("water") || has("snow") ||
+        ends_with(path,"_g.dds") || ends_with(path,"_m.dds")) return false;
+    return starts("textures/architecture/") || starts("textures/dungeons/") ||
+           (starts("textures/landscape/") && (has("rock") || has("mountain") ||
+            has("road") || has("path") || has("cliff") || has("stone")));
+}
+
+bool detail187(const BsaSet &textures,const std::string &path,Texture &t) {
+    if (t.format!=RW_FMT_RGB565 || std::min(t.w,t.h)<16) return false;
+    auto name=path.substr(0,path.size()-4)+"_n.dds";
+    const BsaArchive *owner=nullptr;
+    auto file=textures.find(name,&owner);
+    std::vector<u8> bytes;
+    DdsImage image;
+    std::string error;
+    if (!file || !owner || !owner->extract(*file,bytes) ||
+        !dds_parse(bytes.data(),bytes.size(),image,error) || image.cube ||
+        image.format==DdsFormat::BC4 || image.format==DdsFormat::BC5) return false;
+    const auto &levels=image.faces.front();
+    size_t i=0;
+    while (i+1<levels.size() && levels[i].width>2*t.w) ++i;
+    const auto &src=levels[i];
+    if (src.width!=2*t.w || src.height!=2*t.h) return false;
+    std::vector<u8> normal(src.width*src.height*4);
+    if (image.format==DdsFormat::RGBA8) normal=src.data;
+    else bc_decode_image(int(image.format),src.data.data(),src.width,src.height,normal.data());
+    // Average 2x2 normals, then estimate curvature from opposing slopes.
+    // No fixed sun direction; constant slopes contribute nothing.
+    int w=t.w,h=t.h;
+    auto at=[=](int x,int y){return std::clamp(y,0,h-1)*w+std::clamp(x,0,w-1);};
+    constexpr int b[]={0,1,4,5,16,17,20,21};
+    auto tile=[&](int x,int y){return (y/8*(w/8)+x/8)*64+b[x%8]+2*b[y%8];};
+    std::vector<float> nx(w*h),ny(w*h),luma(w*h);
+    for (int y=0;y<h;y++) for (int x=0;x<w;x++) {
+        int j=y*w+x;
+        for (int v=0;v<2;v++) for (int u=0;u<2;u++) {
+            auto p=&normal[4*((2*y+v)*src.width+2*x+u)];
+            nx[j]+=p[0]/510.f; ny[j]+=p[1]/510.f;
+        }
+        u16 c=t.pixels[tile(x,y)];
+        luma[j]=.213f*(c>>11)/31+.715f*((c>>5)&63)/63+.072f*(c&31)/31;
+    }
+    for (int y=0;y<h;y++) for (int x=0;x<w;x++) {
+        int l=at(x-1,y),r=at(x+1,y),u=at(x,y-1),d=at(x,y+1);
+        float y0=luma[y*w+x], local=.25f*(luma[l]+luma[r]+luma[u]+luma[d]);
+        float curvature=nx[r]-nx[l]+ny[u]-ny[d];
+        float gain=std::clamp((y0-local)*.48f/(.14f+local)+.24f*curvature,-.17f,.17f);
+        u16 &c=t.pixels[tile(x,y)];
+        auto channel=[&](int v,int max){return std::min(max,int(v*(1+gain)+.5f));};
+        c=(channel(c>>11,31)<<11)|(channel((c>>5)&63,63)<<5)|channel(c&31,31);
+    }
+    return true;
+}
 }  // namespace
 
 int main(int argc, char **argv) {
-    if (argc != 4) {
+    bool detail=argc==5 && std::string(argv[4])=="--detail187";
+    if (argc != 4 && !detail) {
         std::cerr << "Usage: osk-maps DATA_DIR LIST.txt OUT.bin\n";
         return 2;
     }
@@ -77,6 +140,7 @@ int main(int argc, char **argv) {
     u32 normal = 0, derived = 0, missing = 0, fallback = 0, rgb565 = 0;
     for (const std::string &raw : read_lines(list)) {
         const std::string path = norm_path(raw);
+        if (detail && !surface187(path)) continue;
         if (path.empty()) continue;
         if (ends_with(path, "_n.dds")) {  // normal maps are not part of maps.bin
             ++normal;
@@ -96,6 +160,7 @@ int main(int argc, char **argv) {
             continue;
         }
         Texture t = convert(*owner, path);  // default limit = the 128 cap
+        if (detail && !detail187(textures,path,t)) continue;
         if (is_white_fallback(t)) {
             std::cerr << "maps: white fallback (unreadable DDS): " << path << '\n';
             ++fallback;

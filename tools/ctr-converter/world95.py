@@ -11,9 +11,29 @@ import convert_all as vita
 
 WORLD = ("world_tamriel world_tamriel_batched worlds interiors landhide lights cellwater meshes textures "
          "meshes_lodblk collision scripts worldmap stars_tex").split()
-SIDE_FILES = "height26.bin clouds26.bin water25.bin ridge74.bin land55.bin rooms95.bin".split()
+SIDE_FILES = "height26.bin clouds26.bin sky184.bin water25.bin ridge74.bin land55.bin rooms95.bin".split()
 HERE = Path(__file__).resolve().parent
 MAX_MAPS = 9215
+
+
+def finish_sky184(path, panorama):
+    """Reserve the last 64 KiB for the no-weather RGB565 backdrop."""
+    data = panorama.read_bytes()
+    if len(data) != 1024*512*2 or path.stat().st_size != 4+960*1024:
+        raise ValueError("Invalid sky texture size")
+    # Each Morton-ordered 8x8 source tile contains four contiguous 4x4 blocks.
+    # Retile the reduced image for the 256x128 PICA texture.
+    result = bytearray(256*128*2)
+    spread = (0, 1, 4, 5, 16, 17, 20, 21)
+    for i, block in enumerate(struct.iter_unpack("<16H", data)):
+        x = i//4 % 128*2 + i%2
+        y = i//512*2 + i//2%2
+        dst = (y//8*32+x//8)*64 + spread[x%8] + 2*spread[y%8]
+        rgb = sum(((sum((p >> s) & mask for p in block)+8)//16) << s
+                  for s, mask in ((11,31), (5,63), (0,31)))
+        struct.pack_into("<H", result, dst*2, rgb)
+    with path.open("ab") as out:
+        out.write(result)
 
 
 def entries(data):
@@ -257,6 +277,108 @@ def pvs_placeholders164(records, worlds):
     return masked
 
 
+def contact186(world, meshes, echo=print):
+    """Add local static contact to light95's LAND loss, on its private output."""
+    import numpy as np
+    with Path(meshes).open("rb") as mf, mmap.mmap(mf.fileno(), 0, access=mmap.ACCESS_READ) as models, \
+            Path(world).open("r+b") as wf, mmap.mmap(wf.fileno(), 0) as data:
+        names, length = struct.unpack_from("<QI", models, 24)
+        if not names or names+length > len(models):
+            raise ValueError("Missing CTR mesh names")
+        allowed = {}
+        toc, = struct.unpack_from("<Q", models, 16)
+        for i, (key, p, size, _) in enumerate(entries(models)):
+            off, = struct.unpack_from("<I", models, toc+32*i+28)
+            if off >= length or models[p:p+4] != b"OSKM":
+                continue
+            name = models[names+off:names+min(off+256, length)].split(b"\0", 1)[0].lower()
+            tree = name.startswith(b"meshes/landscape/trees/")
+            if tree or name.startswith((b"meshes/landscape/rocks/", b"meshes/landscape/dirtcliffs/",
+                                        b"meshes/architecture/", b"meshes/dungeons/", b"meshes/clutter/stockade/")):
+                allowed[key] = (p, size, tree)
+
+        quads, placements = [], {}
+        for _, p, size, _ in entries(data):
+            magic = data[p:p+4]
+            if magic == b"OSKL":
+                version, fmt, wid, gx, gy = struct.unpack_from("<HHIhh", data, p+4)
+                sx, sy, sz, bx, by, bz = struct.unpack_from("<6f", data, p+24)
+                if (version, fmt, wid, sx, sy, bx, by) != (1, 4, 60, .25, .25, gx*4096, gy*4096):
+                    raise ValueError("Unexpected Tamriel terrain")
+                for q in range(4):
+                    vo, = struct.unpack_from("<I", data, p+96+56*q)
+                    if vo < 296 or vo+289*16 > size:
+                        raise ValueError("Invalid terrain vertices")
+                    quads.append((gx*32+(q&1)*16, gy*32+(q>>1)*16, p+vo, sz, bz))
+            elif magic == b"OSKC":
+                count, ro, nm, mo = struct.unpack_from("<4I", data, p+48)
+                if ro+104*count > size or mo+8*nm > size:
+                    raise ValueError("Invalid Tamriel cell")
+                keys = struct.unpack_from(f"<{nm}Q", data, p+mo)
+                for r in range(p+ro, p+ro+104*count, 104):
+                    index, flags = struct.unpack_from("<HH", data, r+8)
+                    # Skip disabled, light, door, activator, container, marker
+                    # and enable-parent references. Batched refs retain world transforms.
+                    if index < nm and not flags & 0x37a and keys[index] in allowed:
+                        placements.setdefault(keys[index], []).append(struct.unpack_from("<12f", data, r+40))
+
+        # A single grid gives both copies of each shared edge the same shadow.
+        xs, ys = zip(*((x, y) for x, y, *_ in quads))
+        ox, oy = min(xs), min(ys)
+        width, height = max(xs)-ox+17, max(ys)-oy+17
+        if width*height > 32000000:
+            raise ValueError("Unexpected Tamriel extent")
+        z = np.full((height, width), np.nan, np.float32)
+        for x, y, p, scale, bias in quads:
+            raw = np.ndarray((17,17), "<i2", data, p+4, (272,16))
+            z[y-oy:y-oy+17, x-ox:x-ox+17] = raw*scale+bias
+            del raw
+        shadow = np.zeros_like(z)
+        for key, transforms in placements.items():
+            p, size, tree = allowed[key]
+            version, fmt, nv, _, _, _, stride, flags = struct.unpack_from("<HHII4H", models, p+4)
+            # OSK_MESH_F_LODS adds index tables, leaving the static vertices intact.
+            if version != 1 or fmt not in (1,2) or not nv or stride != (20 if fmt == 1 else 24) or flags & ~2:
+                continue
+            vo, = struct.unpack_from("<I", models, p+96)
+            if vo+nv*stride > size:
+                raise ValueError("Invalid contact mesh")
+            decode = np.array(struct.unpack_from("<6f", models, p+64), dtype=np.float32)
+            points = np.ndarray((nv,3), "<i2", models, p+vo, (stride,2))
+            # Bound work for dense models. Sample actual geometry, not the
+            # bounding sphere: leaves and high bridges must not stain LAND.
+            points = points[::(nv+255)//256]*decode[:3]+decode[3:]
+            matrices = np.asarray(transforms, np.float32).reshape(-1,3,4)
+            for start in range(0, len(matrices), 512):
+                m = matrices[start:start+512]
+                xyz = (m[:,:,:3] @ points.T + m[:,:,3:]).transpose(1,0,2).reshape(3,-1)
+                x, y = xyz[0]/128-ox, xyz[1]/128-oy
+                ix, iy = np.rint(x).astype(int), np.rint(y).astype(int)
+                ground = z[iy.clip(0,height-1), ix.clip(0,width-1)]
+                dz = xyz[2]-ground
+                near = (dz > -64) & (dz < 224)
+                if not near.any():
+                    continue
+                x, y, ix, iy = x[near], y[near], ix[near], iy[near]
+                strength = np.minimum(1, (224-dz[near])/144) * np.minimum(1, (64+dz[near])/64)
+                radius = 1.45 if tree else 1.2
+                for dy in (-1,0,1):
+                    for dx in (-1,0,1):
+                        u, v = ix+dx, iy+dy
+                        weight = 1-((u-x)**2+(v-y)**2)/(radius*radius)
+                        mask = (weight>0) & (u>=0) & (u<width) & (v>=0) & (v<height)
+                        np.maximum.at(shadow, (v[mask],u[mask]), (strength*weight**2)[mask])
+        changed = 0
+        for x, y, p, _, _ in quads:
+            loss = np.ndarray((17,17), "u1", data, p+11, (272,16))
+            contact = shadow[y-oy:y-oy+17, x-ox:x-ox+17]
+            extra = np.rint((255-loss)*.88*contact).astype("u1")
+            changed += np.count_nonzero(extra)
+            loss += extra
+            del loss
+        echo(f"CTR186: contact AO on {changed}/{len(quads)*289} LAND vertices")
+
+
 class World(vita.Converter):
     def stage_pvs(self):
         worlds = Path(self.o("worlds.osk"))
@@ -321,6 +443,8 @@ class World(vita.Converter):
         for stem in ("meshes", "world_tamriel", "world_tamriel_batched", "worlds"):
             name = stem+".osk"
             self.run(self.t("osk-light95"), profile, self.o(name), self.o(name+".tmp"))
+            if stem == "world_tamriel":
+                contact186(self.o(name+".tmp"), self.o("meshes.osk"), self.echo)
             self.publish(name)
 
     def build_maps(self):
@@ -334,6 +458,7 @@ class World(vita.Converter):
                              if s.lower().endswith(".dds") and "|" not in s)
         self.write_lines(self.o("maps95.txt"), original + sorted(paths.difference(original)))
         self.run(self.t("osk-maps"), self.data, self.o("maps95.txt"), self.o("maps58.bin"))
+        self.run(self.t("osk-maps"), self.data, self.o("maps95.txt"), self.o("detail187.bin"), "--detail187")
         added, total = append_chargen_maps(Path(self.out))
         self.echo(f"maps58: added {added} chargen textures, {total}/{MAX_MAPS} maps")
 
@@ -346,6 +471,8 @@ class World(vita.Converter):
         self.run(sys.executable, HERE/"skyline.py", work, root, "--terrain", "--land-grid")
         self.run(sys.executable, HERE/"ridges.py", "--land-grid", work)
         (work/"world29/ridge74.bin").replace(root/"ridge74.bin")
+        self.run(self.t("osk-ctr"), self.data, "Sky184", root/"sky184.bin")
+        finish_sky184(root/"sky184.bin", root/"clouds26.bin")
         for name, size in (("height26",469*369*6), ("ridge74",1024*1024*2),
                            ("clouds26",1024*512*2), ("water25",128*128*2), ("land55",4+120*32776)):
             if (root/(name+".bin")).stat().st_size != size:

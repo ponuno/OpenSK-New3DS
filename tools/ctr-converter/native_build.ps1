@@ -61,7 +61,9 @@ Push-Location $root
 try {
     # 1. Configure the normal host CMake project into our own build directory.
     $cfgLog = Join-Path $build 'configure.log'
-    $rc = Invoke-Logged $cfgLog 'cmake' @('-S', $root, '-B', $build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release')
+    $prefixMap = '-ffile-prefix-map=' + $root.Replace('\','/') + '=.'
+    $rc = Invoke-Logged $cfgLog 'cmake' @('-S', $root, '-B', $build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+        "-DCMAKE_C_FLAGS=$prefixMap", "-DCMAKE_CXX_FLAGS=$prefixMap")
     if ($rc -ne 0) {
         Get-Content $cfgLog -Tail 80
         throw "cmake configure failed (see $cfgLog)"

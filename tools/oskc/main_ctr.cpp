@@ -149,6 +149,22 @@ int main(int argc, char **argv) {
         std::cout<<"Residents "<<actors.size()<<" mesh bytes, "<<river::images.size()<<" textures, "<<out.tellp()<<" bytes total\n";
         return out ? 0:1;
     }
+    if (std::string(argv[2])=="Sky184") {
+        std::ofstream out(argv[3],std::ios::binary);
+        out.write("SKY4",4);
+        for (auto suffix:{"lower01","lower02","lower03","upper01","upper02","upper04","01","horizon01","lower04"}) {
+            std::string name=std::string("textures/sky/skyrimclouds")+suffix+".dds";
+            unsigned w=std::string(suffix)=="horizon01"?128:256;
+            unsigned h=std::string(suffix)=="lower04"?64:w;
+            auto t=convert(textures,name,w);
+            if (t.w!=w || t.h!=h) {
+                std::cerr<<name<<" unexpected size "<<t.w<<"x"<<t.h<<"\n";
+                return 1;
+            }
+            out.write((char*)t.pixels.data(),w*h*2);
+        }
+        return out?0:1;
+    }
     if (std::string(argv[2])=="RidgeMaterials") {
         visual=true;
         std::ofstream out(argv[3],std::ios::binary);

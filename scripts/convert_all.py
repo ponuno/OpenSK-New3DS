@@ -157,7 +157,8 @@ OPTIONAL_STAGES = ["pvs"]
 #   glaciers and windows with both layers of their material).
 STAGE_FORMAT = {"env": 4, "records": 26, "scripts": 3, "doors": 13, "questai": 11, "actors": 13, "player": 11, "chargen": 2, "meshes": 8, "world": 3,
                 "world2": 4, "lodblk": 4, "anims": 12, "collision": 5, "effects": 21, "ui": 9, "audio": 5, "voices": 4,
-                "occmesh": 3, "physics": 6, "navmesh": 3, "tails": 2, "waters": 2, "killmoves": 6}
+                "occmesh": 3, "physics": 6, "navmesh": 3, "tails": 2, "waters": 2, "killmoves": 6, "ctr_horizon": 2, "ctr_sky": 2,
+                "ctr_contact": 2, "ctr_detail": 2}
 
 
 def merge_paks(out, paks):

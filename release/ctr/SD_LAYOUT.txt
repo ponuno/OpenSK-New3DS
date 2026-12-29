@@ -14,6 +14,8 @@ sdmc:/
       maps58.idx
       maps58.bin
       maps110.bin               adaptive ETC1/ETC1A4
+      sky184.bin                weather textures
+      oct94.bin                 distant objects
       ...                       all files from the converter output
       saves/                    created by the game; back up before updating
 

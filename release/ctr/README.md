@@ -26,7 +26,7 @@ OpenSK is an independent, open-source engine for The Elder Scrolls V: Skyrim (20
 
 ### 1. Download the CIA and converter
 
-Extract the release archive. It contains two main files:
+For release **0.2**, download the CIA and the converter for your computer:
 
 | File | Purpose |
 | --- | --- |
@@ -136,7 +136,7 @@ The **top screen** shows the game world. The **lower touchscreen** is used for t
 
 1. Back up `3ds/OpenSK/`, especially `saves/` and any `settings_intro95.cfg` / `.oss` files.
 2. Install the new CIA with FBI. Existing data and saves remain in place.
-3. For this update, **reconvert your game data** with the matching converter. Copy the full output, including `wardrobe.osk`. Keep your `saves/` directory and `settings93.cfg`.
+3. **Reconvert your game data** with the 0.2 converter. Copy the full output, including `wardrobe.osk` and `sky184.bin`. Keep your `saves/` directory and `settings93.cfg`.
 4. The CTR save image buffer is **1 MiB**. Do not power off the console while a save is being written.
 
 > [!WARNING]

@@ -603,7 +603,7 @@ typedef struct { Short112 v[LAND_NV]; float uv[LAND_NV][2]; } ShortBatch112;
 static unsigned shortDraws112,orderedDraws112,matrixLoads112;
 /* terrain_quad_indices() uses the same checkerboard for every OSKL quadrant. */
 static u16 *land_full96;
-typedef struct { u32 mesh,quad,stamp; float sun[3]; } LandTag;
+typedef struct { u32 mesh,quad,stamp; float sun[3]; bool baked; } LandTag;
 static LandTag land_cache[LAND_QUADS];
 static unsigned land_hits,land_builds,land_rejected;
 static unsigned land_acquire(u32 mesh,u32 quad) {
@@ -633,6 +633,7 @@ static struct {
 
 /* PICA expands unsigned bytes to 0..255. Restore float colours before
  * submitting actors, effects, and the final screen-space passes. */
+static float tint185[3]={1,1,1};
 static void attributes169(bool packed,bool shorts,bool compactUV) {
     C3D_AttrInfo *attrs=C3D_GetAttrInfo();
     AttrInfo_Init(attrs);
@@ -640,7 +641,7 @@ static void attributes169(bool packed,bool shorts,bool compactUV) {
     AttrInfo_AddLoader(attrs,1,packed?GPU_UNSIGNED_BYTE:GPU_FLOAT,4);
     AttrInfo_AddLoader(attrs,2,compactUV?GPU_SHORT:GPU_FLOAT,2);
     float k=packed?1.f/255.f:1.f;
-    C3D_FVUnifSet(GPU_VERTEX_SHADER,screen.color_scale,k,k,k,k);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER,screen.color_scale,k*tint185[0],k*tint185[1],k*tint185[2],k);
 }
 static void world_attributes112(bool packed,bool shorts) { attributes169(packed,shorts,false); }
 static void world_layout96(bool packed) { world_attributes112(packed,false); }
@@ -2375,6 +2376,8 @@ static bool land_draw(const OskAppFrame *f) {
         osk_log_flush();
     }
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,screen.matrix,&mvp);
+    if (!f->interior && f->view.env_valid && !f->view.under_water)
+        daylight185(&f->view);
     world_attributes112(true,short112);
     const OskTerrainHeader *last112=NULL;
     const float *sun=f->view.sun_dir;
@@ -2403,11 +2406,17 @@ static bool land_draw(const OskAppFrame *f) {
         const u8 *src=(const u8 *)h+quad->vertex_offset;
         int slot=baked_ready?baked_texture96(land_slot(h->grid_x,h->grid_y,d->submesh)):-1;
         const float *s=h->pos_scale,*p=h->pos_bias;
-        bool hit=tag->mesh==d->mesh && tag->quad==d->submesh;
+        bool hit=tag->mesh==d->mesh && tag->quad==d->submesh && tag->baked==(slot>=0);
         for (int k=0;k<3 && hit;k++) hit=fabsf(tag->sun[k]-sun[k])<.003f;
         if (hit) land_hits++;
         else {
         tag->mesh=d->mesh; tag->quad=d->submesh;
+        tag->baked=slot>=0;
+        /* land55 stores a whole quadrant. Raw layers repeat every 512
+           units (bake55.py). Keep UVs local for PICA precision. */
+        const float uv_scale=tag->baked?1.f/2048.f:1.f/512.f;
+        const float x0=h->grid_x*4096.f+(d->submesh&1)*2048.f;
+        const float y0=h->grid_y*4096.f+(d->submesh>>1)*2048.f;
         memcpy(tag->sun,sun,sizeof tag->sun);
         land_builds++;
         if (!land_full96) {
@@ -2435,8 +2444,8 @@ static bool land_draw(const OskAppFrame *f) {
             light=light>1.f?1.f:light;
             for (int k=0;k<3;k++) rgba[k]=(u8)(raw[12+k]*light+.5f);
             rgba[3]=255;
-            coords[j][0]=(xyz[0]*s[0]+p[0])/2048;
-            coords[j][1]=1.f+(xyz[1]*s[1]+p[1])/2048;
+            coords[j][0]=(xyz[0]*s[0]+(p[0]-x0))*uv_scale;
+            coords[j][1]=1.f+(xyz[1]*s[1]+(p[1]-y0))*uv_scale;
         }
         if (small) GSPGPU_FlushDataCache(small,sizeof *small);
         else GSPGPU_FlushDataCache(b,sizeof *b);
@@ -2514,6 +2523,7 @@ static bool land_draw(const OskAppFrame *f) {
     u64 t0=svcGetSystemTick();
     unsigned first144=screen.batches;
     if (omit107!=NO_STATIC107) submit_models(&mvp,f->interior,false);
+    tint185[0]=tint185[1]=tint185[2]=1.f;
     if (sample144) {
         ticks144[STATIC144]+=svcGetSystemTick()-t0;
         batches144=screen.batches-first144;

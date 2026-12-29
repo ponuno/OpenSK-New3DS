@@ -20,10 +20,10 @@ DEPENDENCIES = dict(actors=("core", "motion"), effects=("actors", "motion"), pro
                     skin95=("motion", "actors"), light95=("world",), fx95=("maps", "effects"),
                     audio=("core",), pvs=("world", "light95"), spatial=("maps", "light95"), buried167=("world","light95"))
 FORMAT_GROUPS = dict(etc1="", core="records questai env doors", motion="anims horses werewolf killmoves tails player chargen",
-                      actors="actors", effects="effects", maps="worldmap", ui="ui", probes168="world",
+                      actors="actors", effects="effects", maps="worldmap ctr_horizon ctr_sky ctr_detail", ui="ui", probes168="world",
                      world="world world2 meshes waters lodblk collision physics navmesh scripts worldmap",
                      textures="meshes", voices="audio voices", skin95="player actors",
-                     light95="world world2 meshes", fx95="effects", audio="audio", pvs="pvs", spatial="meshes", buried167="world meshes")
+                      light95="world world2 meshes ctr_contact", fx95="effects", audio="audio", pvs="pvs", spatial="meshes", buried167="world meshes")
 # Replacements can have the same size and timestamp as the base archives.
 OVERLAYS = {
     "buried167": ("world_tamriel_batched.osk",),
