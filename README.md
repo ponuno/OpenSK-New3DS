@@ -10,6 +10,8 @@ OpenSK is an independent, open-source engine for The Elder Scrolls V: Skyrim (20
 
 > [!IMPORTANT]
 > **Game files are not included.** You need your own legally obtained copy of Skyrim for Windows. A PC converter prepares the data for your SD card. Once setup is complete, you can play without a PC.
+
+
 > [!WARNING]
 > **Gameplay bugs:** Gameplay logic comes from the shared OpenSK-Vita engine and is not changed by this port. If a gameplay/engine bug also occurs on Vita, please report it to the original project instead. Report only performance, UI, saving, graphics and gameplay issues confirmed to exist only in the New 3DS version. Include steps to reproduce, and for performance issues also name the scene and measured FPS.
 
