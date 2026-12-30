@@ -106,10 +106,6 @@ static void card86(void) {
         diamond83(160,111,14,0x959b99);
         label83(0,152,320,silver83,L93(drag),true);
     } else {
-        // Keep the focus near the top for short lists and centre it when
-        // previous entries scroll into view.
-        float target=fminf(264,115+(280-card.first)*2.55f);
-        focus86+=(target-focus86)*.3f;
         bool stats=false;
         for (int i=0;i<3;i++) if (*card.stats[i] || *card.values[i]) {
             stats=true;

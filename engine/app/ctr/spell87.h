@@ -8,8 +8,8 @@ static void mist87(float x,float y,float w,float h,float angle,u32 rgb,float alp
     SwfQuad q={.u1=1,.v1=1,.rgba=rgb|((unsigned)fminf(255,alpha)<<24)};
     for (int i=0;i<4;i++) {
         float u=(i==1 || i==2)?w:-w,v=i>=2?h:-h;
-        q.x[i]=(307+x+c*u-s*v)*2.4f;
-        q.y[i]=(120+y+s*u+c*v)*544.f/240;
+        q.x[i]=(200+.68f*(x+c*u-s*v))*2.4f;
+        q.y[i]=(64+.68f*(y+s*u+c*v))*544.f/240;
     }
     poly84(plume87,&q);
 }

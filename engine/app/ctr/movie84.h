@@ -237,7 +237,6 @@ static void batch84(void) {
     start84=vertices84;
 }
 static bool layout86,inspect86;
-static float focus86=115;
 #include "text93.h"
 static void poly84(int id,const SwfQuad *q) {
     if (id<0 || id>=PAGES84 || vertices84>=MAX84*6 || !(q->rgba>>24)) return;
@@ -254,13 +253,6 @@ static void poly84(int id,const SwfQuad *q) {
             sx=sy=item?2.55f:2.4f;
             ox=item?-157*sx:0;
             oy=240-279*sy;
-        } else if (tab83==MAGIC83 || tab83==ITEMS83) {
-            // Both films anchor their scrolling columns at the outside edge.
-            if ((tab83==ITEMS83?x:960-x)>390 || y>480) return;
-            if (inspect86 && (tab83==ITEMS83?x:960-x)<157) return;
-            sx=sy=2.55f;
-            ox=tab83==ITEMS83?0:960*(1-sx);
-            oy=focus86-285*sy;
         } else if (tab83==JOURNAL83) {
             // The top screen shows the quest page's detail pane; the bottom
             // panel carries the quest list. Both stay inside 400x240.
@@ -271,10 +263,6 @@ static void poly84(int id,const SwfQuad *q) {
             ox=480*(1-sx); oy=-34;
         } else if (tab83==MAP83 && y>488) return;
         moved=*q;
-        if ((tab83==MAGIC83 || tab83==ITEMS83) && id && pages84[id].tex.fmt==GPU_A8) {
-            unsigned a=q->rgba>>24;
-            if (a>60 && a<180) moved.rgba=(q->rgba&0xffffff)|((a+45)<<24);
-        }
         for (int k=0;k<4;k++) {
             moved.x[k]=q->x[k]*sx+ox;
             moved.y[k]=q->y[k]*sy+oy;
@@ -306,7 +294,9 @@ static void begin_layer84(bool menu) {
        its 8-row tile bands once, before the first menu clears the target.
        GX texture-copy widths and gaps are in 16-byte units. */
     if (menu && menu93_scene && menu93_direct) {
-        u8 *dst=(u8 *)low_tex.data+WIDE93_FULL_Y*256*4;
+        /* Texture V runs opposite to the render target rows. The viewport
+         * [112,512) occupies physical tile rows [0,400), not [112,512). */
+        u8 *dst=(u8 *)low_tex.data;
         C3D_SyncTextureCopy(screen.top->frameBuf.colorBuf,GX_BUFFER_DIM(240*8*4/16,0),
                             (u32 *)dst,GX_BUFFER_DIM(240*8*4/16,16*8*4/16),
                             240*400*4,GX_TRANSFER_RAW_COPY(1));
@@ -363,14 +353,15 @@ static u32 journal_quest84(void) {
     if (e.t!=SWF_OBJ) return 0;
     return (u32)swf_tonum(ui_swf.p,swf_get(ui_swf.p,e,"formID"));
 }
-static bool loaded84,entered84;
 static unsigned loaded_frames84;
 #include "card86.h"
 #include "skills95.h"
 #include "preview86.h"
 static int panel84;
 #include "map93.h"
+#include "slide188.h"
 static void close84(void) {
+    slide188=(typeof(slide188)){0};
     skills95_column=1;
     map_free93();
     close_fx88();
@@ -405,6 +396,7 @@ static void mirror84(void) {
     SwfQuad q={.x={96,864,864,96},.y={0,0,544,544},.u1=1,.v1=1,.rgba=0xffffffff};
     poly84(panel84,&q);
 }
+#include "browser188.h"
 // Invert ui_swf_map's camera rays on the resident world height field.
 // The movie owns its pins, cursor, selection and navigation.
 static void terrain84(const OskUiMapView *v) {
@@ -461,6 +453,7 @@ static void menu84(u32 held,u32 down,const circlePosition *test_look) {
 }
 static void menu84_inner(u32 held,u32 down,const circlePosition *test_look) {
     if (osk_ui_box_active()) {
+        browse188.bottom_valid=false;
         /* Preserve the world/menu framebuffer and avoid allocating a second movie. */
         circlePosition zero={0};
         OskInput input=pad56(held,down,zero,zero);
@@ -494,9 +487,8 @@ static void menu84_inner(u32 held,u32 down,const circlePosition *test_look) {
            loading-screen meshes between menus; referenced geometry is untouched. */
         osk_res_drop_cached();
         current84=tab83;
-        loaded84=entered84=false;
+        if (shelf188()) { reset188(); start188(false); }
         loaded_frames84=0;
-        focus86=115;
         row83=0;
         if (tab83<=JOURNAL83 && osk_ui_swf_has(screens84[tab83])) {
             if (tab83==ITEMS83) osk_ui_open_inventory();
@@ -510,6 +502,16 @@ static void menu84_inner(u32 held,u32 down,const circlePosition *test_look) {
         if (test_look) look=*test_look;
         static OskInput in;
         in=pad56(held,down,move,look);
+        if (!shelf188() || osk_ui_quantity_active()) slide188=(typeof(slide188)){0};
+        if (shelf188() && browse188.ready && !osk_ui_quantity_active() &&
+            !slide188.leaving && ((down&KEY_START) || ((down&KEY_B) && browse188.grid))) {
+            start188(true);
+            if (slide188.direction) browse188.drag=-1;
+        }
+        if (slide188.leaving && slide188.direction) {
+            held=down=0;
+            if (abs(slide188.offset)==320) down=KEY_START;
+        }
         if (tab83==MAP83) {
             if (held&KEY_TOUCH) {
                 in.lx=map_drag93[0];
@@ -518,13 +520,13 @@ static void menu84_inner(u32 held,u32 down,const circlePosition *test_look) {
             in.lx*=1.7f; in.ly*=1.7f;
             in.rx*=1.6f; in.ry*=1.8f;
         }
-        // L/R switch quest_journal pages (Quests/Magic/System); save and
-        // options events are handled below through saves93_event.
-        // The item menus open with the category list focused. Once the movie
-        // has drawn its first frame, enter the list so the items are visible.
-        if (loaded84 && !entered84 && loaded_frames84>=15 && (tab83==ITEMS83 || tab83==MAGIC83)) {
-            in.pressed|=tab83==MAGIC83?OSK_BTN_LEFT:OSK_BTN_RIGHT;
-            entered84=true;
+        if (shelf188() && osk_ui_quantity_active()) browse188.bottom_valid=false;
+        if (shelf188() && !osk_ui_quantity_active()) {
+            if (ui_swf.p && ui_swf.menu==(tab83==MAGIC83?&swf_menu_magic:&swf_menu_inventory))
+                input188(held,down);
+            else if (down&(KEY_START|KEY_B)) osk_ui_open(OSK_UI_NONE);
+            in.buttons=in.pressed=0;
+            in.lx=in.ly=0;
         }
         const OskAppCombatInfo *a=osk_app_combat_info();
         static OskUiContext c;
@@ -571,12 +573,16 @@ static void menu84_inner(u32 held,u32 down,const circlePosition *test_look) {
             if (osk_ui_screen()==OSK_UI_MAP) {
                 // ShowTargetOnMap from the journal opens the real Map tab.
                 tab83=MAP83; current84=MAP83;
-                loaded84=entered84=false; loaded_frames84=0;
-                focus86=115; row83=0;
+                loaded_frames84=0;
+                row83=0;
             }
         }
         osk_ui_swf_tick();
-        if (osk_ui_screen()!=OSK_UI_NONE && osk_ui_screen()!=screens84[tab83] &&
+        if (tab83==REQUEST93 && osk_ui_screen()==OSK_UI_INVENTORY) {
+            tab83=current84=ITEMS83;
+            browse188.ready=false; browse188.dirty=true;
+            loaded_frames84=0;
+        } else if (osk_ui_screen()!=OSK_UI_NONE && osk_ui_screen()!=screens84[tab83] &&
             osk_ui_swf_has(osk_ui_screen())) {
             screens84[REQUEST93]=osk_ui_screen();
             tab83=REQUEST93;
@@ -588,20 +594,30 @@ static void menu84_inner(u32 held,u32 down,const circlePosition *test_look) {
             OskUiMapView v;
             if (tab83==MAP83 && osk_ui_map_view(&v)) terrain84(&v);
             clear_card86();
+            bool native=shelf188() && ui_swf.p &&
+                ui_swf.menu==(tab83==MAGIC83?&swf_menu_magic:&swf_menu_inventory);
+            if (native) {
+                advance188();
+                if (browse188.revision!=osk_inv_player()->revision) browse188.dirty=true;
+                refresh188();
+                SwfQuad shade={.x={0,960,960,0},.y={0,0,544,544},.rgba=0x9a100c09};
+                poly84(0,&shade);
+            }
             bool prop=osk_ui_screen()==OSK_UI_LOCK || osk_ui_screen()==OSK_UI_BOOK;
-            inspect86=(prop || osk_ui_screen()==OSK_UI_CONTAINER || tab83==MAGIC83 || tab83==ITEMS83) && prepare86(&in);
+            inspect86=(prop || osk_ui_screen()==OSK_UI_CONTAINER || native) && prepare86(&in);
             if (prop && inspect86) preview86();
             layout86=true;
-            osk_ui_swf_draw();
+            if (!shelf188()) osk_ui_swf_draw();
             layout86=false;
             if (ui_swf.menu==&swf_menu_container && osk_ui_swf_item() && *card.name) {
                 SwfQuad marker={.x={60,74,60,46},.y={244,258,272,258},.rgba=0xff91cce6};
                 poly84(0,&marker);
             }
             if (!prop && inspect86) preview86();
+            if (native) top188();
             osk_ui_swf_draw_box();
+            if (native && !osk_ui_box_active() && !osk_ui_quantity_active()) top_slide188();
             if (vertices84>0) {
-                loaded84=true;
                 loaded_frames84++;
             }
         } else osk_ui_open(OSK_UI_NONE);
@@ -639,6 +655,12 @@ static void menu84_inner(u32 held,u32 down,const circlePosition *test_look) {
         else if (tab83==REQUEST93) request_panel93();
         else if (tab83==JOURNAL83) journal83(journal_quest84());
         else if (tab83==SKILLS83) skills95_card();
+        else if (shelf188()) {
+            if (!browse188.ready && slide188.direction) return;
+            if (browse188.bottom_valid && !slide188.direction && !browse188.motion) return;
+            list188(); bottom_slide188();
+            browse188.bottom_valid=browse188.ready && !slide188.direction && !browse188.motion;
+        }
         else card86();
     } else home83(NULL);
     show83(NULL);

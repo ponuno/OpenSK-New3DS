@@ -185,7 +185,7 @@ def convert(c, stages, args, vita):
     c.echo(message)
     print(message, flush=True)
     try:
-        cache95.run(c, stages, args, vita.STAGE_FORMAT)
+        cache95.run(c, stages, args, {**vita.STAGE_FORMAT, **getattr(vita, "CTR_STAGE_FORMAT", {})})
     except vita.StageFail as error:
         raise ValueError(f"Conversion failed. Details: {c.log.name}") from error
     optional = list(VOICE_FILES) if args.voice != "Off" else []

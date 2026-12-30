@@ -14,7 +14,7 @@ if [[ ${1:-} != relink || ! -f $out/shared.o || engine/audio/mixer.c -nt $out/sh
          engine/platform/ctr/anim148.h engine/audio/audio.{c,h} engine/audio/audio_internal.h engine/dialogue/dialogue.h \
          engine/ui/ui_swf{,_skills}.c engine/core/letters.{c,h} engine/quest/quest.c engine/quest/quest_{ai,app,cond,more,natives}.c engine/quest/{quest_internal,records159,lookups176}.h \
          engine/save/save{,_io}.c engine/save/save.h engine/grass/grass.c engine/app/ctr/{detail127,plants138,profile144}.h \
-        -newer "$out/shared.o" -print -quit) ]] ||
+         engine/app/ctr/catalog188.h engine/ui/ui_swf_{magic,menus}.c -newer "$out/shared.o" -print -quit) ]] ||
    [[ -n $(find engine/app/ctr engine/hud -maxdepth 1 \
        \( -name '*.patch' -o -name '*.c.inc' -o -name 'skills95_menu.inc' -o -name 'skills95.sh' \
            -o -name 'hooks_test93.h' -o -name 'hud95_state.h' -o -name 'hud95_app.h' -o -name 'hud.h' \) \
@@ -52,6 +52,7 @@ arm-none-eabi-nm -S "$out/logic.elf" | awk '
     }'
 mkdir -p "$out/cia_romfs"
 cp engine/app/ctr/home96/CREDITS.txt "$out/cia_romfs/CREDITS.txt"
+cp engine/app/ctr/font189.txt "$out/cia_romfs/font189.txt"
 cd "$out"
 cp ../../engine/app/ctr/ctr.rsf logic.rsf
 home=../../engine/app/ctr/home96

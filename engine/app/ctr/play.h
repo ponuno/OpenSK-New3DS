@@ -608,6 +608,7 @@ static bool talk_probe93(void) {
 #include "chargen93.h"
 #include "intro95_ctr.h"
 #include "skills95_probe.h"
+#include "browser188_probe.h"
 /* ExitOnly: render two known directions over the real Riverwood bottom HUD.
  * The quest cache and save are untouched. */
 static bool radar_probe109(void) {
@@ -717,6 +718,8 @@ static const float city96[][4]={
 };
 #include "gpu107.h"
 static void play56(bool replay,bool exit_only,bool intro95) {
+    wheel_held188=false;
+    wheel_step188=wheel188=0;
     intro_preload96=intro95;
     unsigned cart95=0;
     bool edited95=false;
@@ -846,7 +849,11 @@ static void play56(bool replay,bool exit_only,bool intro95) {
             window=0;
             continue;
         }
-        if (tab83 && (down&KEY_START)) down=(down&~KEY_START)|KEY_B;
+        bool wheel_changed188=false;
+        if (tab83 && !shelf188() && (down&KEY_START)) down=(down&~KEY_START)|KEY_B;
+        if (talking || loading93 || osk_ui_box_active()) {
+            wheel_held188=false; wheel188=wheel_step188=0;
+        }
         if (!replay && talking && !loading93 && !tab83 && !osk_ui_box_active() &&
             (down&KEY_TOUCH) && !(down&(KEY_A|KEY_B|KEY_DUP|KEY_DDOWN))) {
             touchPosition touch;
@@ -888,6 +895,10 @@ static void play56(bool replay,bool exit_only,bool intro95) {
             }
             bool controls=tab83>=1 && tab83<=MAP83 && osk_ui_active();
             if (controls && tab83==SKILLS83) skills95_pad(touch,&held,&down);
+            else if (controls && shelf188()) {
+                if ((held&KEY_TOUCH) && !slide188.leaving) touch188(touch,&down);
+                else browse188.drag=-1;
+            }
             else if (controls) touch86(touch,&held,&down);
             if (down&KEY_ZL) tab83=tab83?0:JOURNAL83;
             if (tab83 && !osk_ui_active()) {
@@ -896,8 +907,22 @@ static void play56(bool replay,bool exit_only,bool intro95) {
             }
             if (previous==JOURNAL83 && (down&KEY_TOUCH)) {
                 if (touch.py>=215) tab83=0;
-            } else if (!controls && (down&KEY_TOUCH)) tab83=touch.py>=215?JOURNAL83:touch.py>185?0:
-                touch.px<97?MAGIC83:touch.px>223?ITEMS83:touch.py<62?SKILLS83:MAP83;
+            } else if (!tab83 && !previous) {
+                if (down&KEY_TOUCH) {
+                    if (touch.py>=215) tab83=JOURNAL83;
+                    else if (touch.py<=185) wheel_held188=true;
+                }
+                if (wheel_held188 && (held&KEY_TOUCH)) {
+                    int next=direction188(touch);
+                    if (next!=wheel188) { wheel188=next; wheel_step188=0; }
+                    if (wheel_step188<3) { wheel_step188++; wheel_changed188=true; }
+                } else if (wheel_held188) {
+                    tab83=wheel188;
+                    wheel_held188=false;
+                    wheel188=wheel_step188=0;
+                }
+            }
+            if (tab83 || previous) { wheel_held188=false; wheel188=wheel_step188=0; }
             if (tab83) {
                 menu84(held,previous==tab83?down:0,NULL);
                 window=0;
@@ -1117,7 +1142,7 @@ static void play56(bool replay,bool exit_only,bool intro95) {
         if (level_probe95 && frames==12) {
             if (!land_capture("sdmc:/skills95-world.bgr")) break;
             osk_ui_box_enable(1);
-            if (requests93_test_container() && requests93_test_lock(false) && skills95_probe())
+            if (requests93_test_container() && requests93_test_lock(false) && probe188() && skills95_probe())
                 OSK_LOGI("CTR93 exit probe ready");
             break;
         }
@@ -1188,7 +1213,7 @@ static void play56(bool replay,bool exit_only,bool intro95) {
             inside=!!scene->interior;
             OSK_LOGI("CTR91 play %s %08lx",inside?"enter":"exit",(unsigned long)scene->location_form);
         }
-        if (reset || frames%5==1 || down || active!=talking ||
+        if (reset || frames%5==1 || down || wheel_changed188 || active!=talking ||
             (active && (d->turn!=talk_panel93.turn || talk_cursor93(d)!=talk_panel93.selected))) {
             u64 hud_start=svcGetSystemTick();
             home83(d); show83(NULL);
@@ -1304,12 +1329,14 @@ static void play56(bool replay,bool exit_only,bool intro95) {
                 if (tab83<=MAP83) {
                     for (int step=0;step<(tab83==ITEMS83?130:tab83==MAGIC83?152:75) && tab83;step++) {
                         u32 keys=0,press=0;
-                        if ((tab83==MAGIC83 || tab83==ITEMS83) && (step==35 || step==49)) {
+                        if (shelf188() && (step==35 || step==49)) {
                             keys=press=KEY_TOUCH;
-                            touch86((touchPosition){.px=step==35?298:22,.py=44},&keys,&press);
+                            /* Select Healing (third spell) or the next item, then
+                             * return to the first row with a direct touch. */
+                            touch188((touchPosition){.px=120,.py=step==49?55:tab83==MAGIC83?117:86},&press);
                         }
                         if (tab83==ITEMS83 && (step==76 || step==87 || step==98)) keys=press=KEY_DDOWN;
-                        if (tab83==MAGIC83 && (step==76 || step==89)) keys=press=KEY_DDOWN;
+                        if (tab83==MAGIC83 && step==76) keys=press=KEY_DDOWN;
                         circlePosition turn={.dx=tab83==ITEMS83 && step>=114?120:0};
                         menu84(keys,press,&turn);
                         if (tab83==MAGIC83 && (step==47 || step==73 || step==148)) {

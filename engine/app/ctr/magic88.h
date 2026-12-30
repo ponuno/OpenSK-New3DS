@@ -156,7 +156,7 @@ static void render88(void) {
     for (unsigned j=first;j<vertices84;j++) {
         float *p=stream84->v[j].xyz;
         float x=p[0]-22,z=p[2]-6,fit=1500/fmaxf(100,-p[1]);
-        p[0]=z*fit/120; p[1]=-.535f+x*fit/200; p[2]=-.5f;
+        p[0]=.46f+z*fit/120; p[1]=x*fit/200; p[2]=-.5f;
     }
     if (ni) GSPGPU_FlushDataCache(stream84->idx,ni*2);
     triangles86=ni/3;

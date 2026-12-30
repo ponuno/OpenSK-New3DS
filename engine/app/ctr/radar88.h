@@ -42,7 +42,11 @@ static bool chart_disc88(void) {
         if (x*x+y*y>55*55) continue;
         int i=cx+x,j=cy+y;
         const u16 *tile=tiles88[((j>>7)&1)*2+((i>>7)&1)].px;
-        page83[(160+x)*240+134+y]=tile[(j&127)*128+(i&127)];
+        u16 c=tile[(j&127)*128+(i&127)];
+        /* Relief, roads and roofs are shaded by the converter. */
+        int edge=x*x+y*y-2116;
+        if (edge>0) c=blend189(c,rgb83(0x11181d),edge/64);
+        page83[(160+x)*240+134+y]=c;
     }
     return true;
 }
@@ -160,9 +164,9 @@ static void radar88(void) {
     pin88(osk_ui_map_mark(),0x76ceff,CUSTOM88);
     float angle=scene->map_heading,s=sinf(angle),c=cosf(angle);
     for (int y=-11;y<=11;y++) for (int x=-11;x<=11;x++) {
-        float a=x*s-y*c,b=fabsf(x*c+y*s);
-        if (a>=b*.55f-5 && a+2.35f*b<=11)
-            rect83(160+x,105+y,1,1,a<b*.55f-3 || a+2.35f*b>8?ink83:white83);
+        float a=x*s-y*c,side=x*c+y*s,b=fabsf(side);
+        if (a>=-b*.48f-4 && a+2.45f*b<=10)
+            rect83(160+x,105+y,1,1,a<-b*.48f-2 || a+2.45f*b>6?ink83:side>0?0xc6bda8:white83);
     }
     label83(147,50,28,ink83,L93(north),true);
     label83(145,50,28,ink83,L93(north),true);

@@ -55,7 +55,7 @@ compile() {
     local probe="engine/app/ctr/${src##*/}.inc"
     if [[ -f $probe ]]; then
         local tmp="$out/${src##*/}"
-        tr -d '\r' < "$src" > "$tmp"
+        if [[ $src != "$tmp" ]]; then tr -d '\r' < "$src" > "$tmp"; fi
         if [[ $src == engine/ui/ui_craft_magic.c ]]; then
             patch --batch --fuzz=0 "$tmp" < engine/app/ctr/alchemy.patch || return 1
         fi

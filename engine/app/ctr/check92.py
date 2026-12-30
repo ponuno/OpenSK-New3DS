@@ -217,7 +217,7 @@ for i,name in enumerate(("cry","heal","fire")):
     if len(sys.argv)>1: assert path.stat().st_mtime_ns>=start,path
     sign=capture(path)
     signs.paste(sign,(0,i*240))
-    assert len(sign.crop((225,0,391,240)).getcolors(400*240))>50,name
+    assert len(sign.crop((120,0,280,128)).getcolors(400*240))>50,name
 signs.save("build/ctr-shared/magic92.png")
 assert re.findall(r"CTR91 sign school (\d+)",log)==["22","0","20"]
 assert len(re.findall(r"CTR91 sign school \d+ mesh [1-9]\d* sprites [1-9]\d* mapped [1-9]\d* missing 0 ",log))==3
@@ -241,7 +241,7 @@ for i,menu in enumerate(("statsmenu","magicmenu","inventorymenu","map","quest_jo
     if menu=="inventorymenu":
         blade=capture(sd/"blade92.bgr")
         blade.save("build/ctr-shared/blade92.png")
-        delta=ImageChops.difference(blade,image).crop((0,0,180,240))
+        delta=ImageChops.difference(blade,image).crop((48,0,352,128))
         assert sum(ImageStat.Stat(delta).mean)>1,"blade did not turn"
     assert len(image.getcolors(400*240))>10,menu
     upper.paste(image,(i%2*400,i//2*240))

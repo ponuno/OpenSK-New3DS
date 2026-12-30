@@ -86,6 +86,7 @@ static const char *title83(int tab) {
     const char *titles[]={"",L93(skills),L93(magic),L93(items),L93(map),L93(quests)};
     return titles[tab];
 }
+#include "style189.h"
 #include "radar88.h"
 extern const char *ctr93_action_prompt(void);
 static int talk_cursor93(const OskDialogueView *d);
@@ -108,9 +109,10 @@ static void pad_button93(int x,int w,const char *label) {
         label83(x+32,210,w-34,white83,label+3,true);
     } else text86(x,206,w,gold83,label,true,true);
 }
+#include "wheel188.h"
 static void home83(const OskDialogueView *d) {
-    background88(d && d->active?5:0);
     if (d && d->active) {
+        background88(5);
         int sel=talk_cursor93(d);
         if (!talk_panel93.valid || talk_panel93.speaker!=d->speaker || talk_panel93.turn!=d->turn ||
             talk_panel93.selected!=sel) {
@@ -146,28 +148,32 @@ static void home83(const OskDialogueView *d) {
         return;
     }
     talk_panel93.valid=false;
+    mist_panel189();
+    for (int y=23;y<=186;y+=163) {
+        rect83(9,y,302,1,0x879498);
+        for (int x=9;x<100;x+=80) {
+            diamond83(x,y,3,silver83); diamond83(319-x,y,3,silver83);
+        }
+    }
     char buf[64];
     const OskPlayerSkills *s=osk_app_player_skills();
     int minutes=(int)(scene->hour*60);
     snprintf(buf,sizeof buf,L93(level),(unsigned long)(s?s->level:1));
-    label83(14,6,130,white83,buf,false);
+    small189(0,3,90,silver83,buf,true);
     snprintf(buf,sizeof buf,"%02d:%02d",minutes/60,minutes%60);
-    label83(254,6,62,silver83,buf,true);
+    small189(231,3,89,silver83,buf,true);
     float dist=0;
     const OskUiMarker *place=osk_ui_map_nearest(scene->map_pos,scene->map_world,1,&dist);
-    label83(102,6,140,gold83,place && dist<5000?place->at.name:L93(skyrim),true);
+    type189(lower189,90,11,140,white83,place && dist<5000?place->at.name:L93(skyrim),true,true);
     radar88();
-    label83(104,25,112,white83,title83(SKILLS83),true);
-    label83(0,125,94,white83,title83(MAGIC83),true);
-    label83(226,125,94,white83,title83(ITEMS83),true);
-    label83(104,169,112,white83,title83(MAP83),true);
+    wheel_draw188();
     const OskAppCombatInfo *a=osk_app_combat_info();
     const int order[]={1,0,2};
     const u32 color[]={0xb43734,0x366aba,0x4d973f};
     for (int i=0;i<3;i++) {
         int k=order[i],x=12+i*102;
         snprintf(buf,sizeof buf,"%.0f / %.0f",a->av[k],a->av_max[k]);
-        label83(x,189,92,silver83,buf,true);
+        small189(x,188,92,white83,buf,true);
         gauge88(x,209,92,a->av[k]/fmaxf(1,a->av_max[k]),color[k]);
     }
     const char *prompt=ctr93_action_prompt();
@@ -176,8 +182,8 @@ static void home83(const OskDialogueView *d) {
         bool crime=!strncmp(prompt,"~!",2);
         snprintf(line,sizeof line,"%s%s",*prompt=='~'?"A  ":"",prompt+(*prompt=='~')+crime);
         for (char *p=line;*p;p++) if (*p=='\n' || *p=='\r') *p=' ';
-        label83(4,219,312,crime?0xff6464:gold83,line,true);
-    } else label83(4,219,312,gold83,L93(home),true);
+        small189(4,219,312,crime?0xff6464:white83,line,true);
+    } else small189(4,219,312,white83,L93(home),true);
 }
 static void journal83(u32 form) {
     static OskUiJournalQuest quests[160];
